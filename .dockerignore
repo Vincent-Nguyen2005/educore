@@ -1,0 +1,15 @@
+.git
+.vs
+.venv
+.env
+.env.*
+**/bin
+**/obj
+results
+docs
+tests
+diagrams
+adr
+*.pdf
+**/node_modules
+frontend/.npm-cache

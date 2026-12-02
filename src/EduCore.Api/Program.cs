@@ -1,0 +1,183 @@
+using System.Text;
+using EduCore.Api;
+using EduCore.Domain;
+using EduCore.Infrastructure;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
+var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is required");
+if (Encoding.UTF8.GetByteCount(jwtKey) < 32) throw new InvalidOperationException("Jwt:Key must contain at least 32 bytes");
+var issuer = builder.Configuration["Jwt:Issuer"] ?? throw new InvalidOperationException("Jwt:Issuer is required");
+var audience = builder.Configuration["Jwt:Audience"] ?? throw new InvalidOperationException("Jwt:Audience is required");
+
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+builder.Services.AddOpenApi();
+builder.Services.AddHealthChecks();
+builder.Services.AddSingleton<TenantCatalog>();
+builder.Services.AddScoped<TenantContext>();
+builder.Services.AddScoped<TenantDbSession>();
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddDbContext<EduCoreDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("EduCore")
+        ?? throw new InvalidOperationException("ConnectionStrings:EduCore is required")));
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options => options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidIssuer = issuer,
+        ValidateAudience = true,
+        ValidAudience = audience,
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+        ValidateLifetime = true,
+        ClockSkew = TimeSpan.FromSeconds(30)
+    });
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseExceptionHandler();
+app.UseAuthentication();
+app.UseMiddleware<TenantResolutionMiddleware>();
+app.UseAuthorization();
+app.MapHealthChecks("/health/live");
+app.MapGet("/health/ready", async (EduCoreDbContext db, CancellationToken ct) =>
+    await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503));
+app.MapOpenApi();
+app.MapGet("/api/version", () => Results.Ok(new { name = "EduCore.Api", version = "0.2.0" }));
+app.MapAcademicEndpoints();
+
+app.MapPost("/api/auth/login", async (LoginRequest request, TenantDbSession session, TokenService tokens, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password)) return Results.BadRequest();
+    var user = await session.RunAsync(db => db.Users.AsNoTracking()
+        .SingleOrDefaultAsync(x => x.Email == request.Email.ToLowerInvariant() && x.Active, ct), ct);
+    if (user is null || !PasswordService.Verify(request.Password, user.PasswordHash)) return Results.Unauthorized();
+    return Results.Ok(new { access_token = tokens.Create(user), expires_in = 1800, role = user.Role });
+});
+
+var students = app.MapGroup("/api/students").RequireAuthorization(policy => policy.RequireRole("TenantAdmin", "Registrar"));
+students.MapGet("/", async (TenantDbSession session, CancellationToken ct) =>
+    Results.Ok(await session.RunAsync(db => db.Students.AsNoTracking().OrderBy(x => x.StudentNumber).Take(200).ToListAsync(ct), ct)));
+students.MapGet("/{id:guid}", async (Guid id, TenantDbSession session, CancellationToken ct) =>
+{
+    var entity = await session.RunAsync(db => db.Students.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct), ct);
+    return entity is null ? Results.NotFound() : Results.Ok(entity);
+});
+students.MapPost("/", async (StudentRequest request, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(request.StudentNumber) || request.StudentNumber.Length > 64 ||
+        string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Length > 200) return Results.BadRequest();
+    var entity = new Student { Id = Guid.NewGuid(), TenantId = tenant.TenantId, StudentNumber = request.StudentNumber.Trim(), FullName = request.FullName.Trim() };
+    await session.RunAsync(async db => { db.Students.Add(entity); await db.SaveChangesAsync(ct); return true; }, ct);
+    return Results.Created($"/api/students/{entity.Id}", entity);
+});
+students.MapPut("/{id:guid}", async (Guid id, StudentRequest request, TenantDbSession session, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(request.StudentNumber) || request.StudentNumber.Length > 64 ||
+        string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Length > 200) return Results.BadRequest();
+    var updated = await session.RunAsync(async db =>
+    {
+        var entity = await db.Students.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (entity is null) return false;
+        entity.StudentNumber = request.StudentNumber.Trim();
+        entity.FullName = request.FullName.Trim();
+        await db.SaveChangesAsync(ct);
+        return true;
+    }, ct);
+    return updated ? Results.NoContent() : Results.NotFound();
+});
+students.MapDelete("/{id:guid}", async (Guid id, TenantDbSession session, CancellationToken ct) =>
+{
+    var deleted = await session.RunAsync(async db =>
+    {
+        var entity = await db.Students.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (entity is null) return false;
+        db.Students.Remove(entity);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }, ct);
+    return deleted ? Results.NoContent() : Results.NotFound();
+});
+
+var courses = app.MapGroup("/api/courses").RequireAuthorization(policy => policy.RequireRole("TenantAdmin", "Registrar"));
+courses.MapGet("/", async (TenantDbSession session, CancellationToken ct) =>
+    Results.Ok(await session.RunAsync(db => db.Courses.AsNoTracking().OrderBy(x => x.Code).Take(200).ToListAsync(ct), ct)));
+courses.MapGet("/{id:guid}", async (Guid id, TenantDbSession session, CancellationToken ct) =>
+{
+    var entity = await session.RunAsync(db => db.Courses.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct), ct);
+    return entity is null ? Results.NotFound() : Results.Ok(entity);
+});
+courses.MapPost("/", async (CourseRequest request, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > 64 ||
+        string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200) return Results.BadRequest();
+    var entity = new Course { Id = Guid.NewGuid(), TenantId = tenant.TenantId, Code = request.Code.Trim(), Title = request.Title.Trim() };
+    await session.RunAsync(async db => { db.Courses.Add(entity); await db.SaveChangesAsync(ct); return true; }, ct);
+    return Results.Created($"/api/courses/{entity.Id}", entity);
+});
+courses.MapPut("/{id:guid}", async (Guid id, CourseRequest request, TenantDbSession session, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > 64 ||
+        string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200) return Results.BadRequest();
+    var updated = await session.RunAsync(async db =>
+    {
+        var entity = await db.Courses.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (entity is null) return false;
+        entity.Code = request.Code.Trim();
+        entity.Title = request.Title.Trim();
+        await db.SaveChangesAsync(ct);
+        return true;
+    }, ct);
+    return updated ? Results.NoContent() : Results.NotFound();
+});
+courses.MapDelete("/{id:guid}", async (Guid id, TenantDbSession session, CancellationToken ct) =>
+{
+    var deleted = await session.RunAsync(async db =>
+    {
+        var entity = await db.Courses.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (entity is null) return false;
+        db.Courses.Remove(entity);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }, ct);
+    return deleted ? Results.NoContent() : Results.NotFound();
+});
+
+var seedEmail = builder.Configuration["DemoSeed:AdminEmail"]?.Trim().ToLowerInvariant();
+var seedPassword = builder.Configuration["DemoSeed:AdminPassword"];
+if (!string.IsNullOrWhiteSpace(seedEmail) && !string.IsNullOrWhiteSpace(seedPassword))
+{
+    var catalog = app.Services.GetRequiredService<TenantCatalog>();
+    foreach (var slug in catalog.Slugs)
+    {
+        using var scope = app.Services.CreateScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<TenantContext>();
+        tenant.Set(catalog.Find(slug)!);
+        var session = scope.ServiceProvider.GetRequiredService<TenantDbSession>();
+        await session.RunAsync(async db =>
+        {
+            if (!await db.Users.AnyAsync(x => x.Email == seedEmail))
+            {
+                db.Users.Add(new AppUser
+                {
+                    Id = Guid.NewGuid(), TenantId = tenant.TenantId, Email = seedEmail,
+                    PasswordHash = PasswordService.Hash(seedPassword), Role = "TenantAdmin"
+                });
+                await db.SaveChangesAsync();
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+}
+
+app.Run();
+
+public sealed record LoginRequest(string Email, string Password);
+public sealed record StudentRequest(string StudentNumber, string FullName);
+public sealed record CourseRequest(string Code, string Title);
+public partial class Program;

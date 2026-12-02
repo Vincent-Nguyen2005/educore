@@ -1,5 +1,9 @@
 # EduCore — SE 403, đề tài 4
 
+> **Cập nhật 02/12/2026:** Workspace hiện có nhánh triển khai ASP.NET Core 10 + React/TypeScript song song với prototype Python. Xem mục "Chạy hệ thống .NET đang triển khai" ở cuối file. Các mô tả baseline bên dưới phản ánh trạng thái trước Phase 2 và chưa phải phạm vi hoàn thành của hệ thống mới.
+
+> **Rà soát theo prompt mở rộng 28/11/2026:** repository hiện là prototype Python/Flask với database riêng cho mỗi tenant. Các yêu cầu ASP.NET Core/React, JWT/RBAC, PostgreSQL RLS, RabbitMQ/Redis và quản lý học vụ chưa được triển khai. Xem [kế hoạch](PROJECT_PLAN.md), [công việc](TASKS.md), [ma trận truy vết](docs/requirements/traceability-matrix.md), [mẫu phỏng vấn](docs/interviews/interview-template.md), [bảng biến thiên tenant](docs/requirements/tenant-variability.md), [5 quality scenarios](docs/architecture/quality-attribute-scenarios.md) và [threat model](docs/security/threat-model.md). Không dùng demo key như xác thực production.
+
 LMS SaaS đa trường, tổ chức theo **giai đoạn 0–5** của [hướng dẫn môn](CMUSE%20403%20%E2%80%93%20H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn%20th%E1%BB%B1c%20hi%E1%BB%87n%20Group%20Project.pdf). Repo có SAD, ADR, view, ATAM và prototype hai tenant. Kết quả đo chưa được tuyên bố khi chưa chạy test.
 
 ## Lộ trình và sản phẩm
@@ -43,3 +47,30 @@ Load script ghi `load-results.json` gồm raw latency, thời điểm bắt đ�
 - Mỗi thành viên review code AI tạo, điền người review và quyết định giữ/sửa/bỏ trong [AI log](ai-log.md), luyện vấn đáp chéo.
 
 Prototype chỉ bao phủ exam, tenant routing, grading và plugin QR. Course/content, SSO, plagiarism và báo cáo được mô tả ở view và contract nhưng chưa là tính năng chạy được. SLO p95 và 0 mất bài chưa được xác nhận.
+
+## Chạy hệ thống .NET đang triển khai
+
+Yêu cầu .NET SDK 10, Node 24, Docker Desktop. Prototype Python và volume của nó được giữ riêng. Tạo `.env.dotnet` từ `.env.dotnet.example`, điền mật khẩu PostgreSQL, JWT key dài tối thiểu 32 byte và mật khẩu quản trị demo bằng giá trị ngẫu nhiên; file này được gitignore.
+
+```powershell
+docker compose --env-file .env.dotnet -f compose.dotnet.yaml up -d net-db
+dotnet build EduCore.slnx
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-dotnet-local.ps1
+```
+
+Ở terminal khác:
+
+```powershell
+cd frontend
+$env:NODE_OPTIONS='--use-system-ca' # chỉ khi máy dùng CA của hệ thống cho npm registry
+npm.cmd ci
+npm.cmd run dev
+```
+
+Truy cập `http://127.0.0.1:5173`, chọn tenant A hoặc B và đăng nhập bằng email/mật khẩu trong `.env.dotnet`. API local ở `http://127.0.0.1:8082`; OpenAPI ở `/openapi/v1.json`; health ở `/health/live` và `/health/ready`. Vite proxy `/api` sang API local. Chạy `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dotnet-stack.ps1` để publish .NET/React tại máy và đóng gói API/web trong Docker; web ở `http://127.0.0.1:5174` khi build image hoàn tất. Compose dùng Dockerfile local vì container trong môi trường này không tin cậy chuỗi CA của NuGet; Dockerfile nhiều giai đoạn vẫn có cho môi trường có CA phù hợp.
+
+Kiểm thử đã chạy: `dotnet test EduCore.slnx --no-restore`, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/integration-dotnet.ps1`, `npm.cmd run build` trong `frontend`. SQL `database/migrations/001_dotnet_shared_schema.sql` được áp dụng vào database mới bởi init script khi volume mới được tạo. Vai trò `educore_app` không có BYPASSRLS; test SQL nằm ở `database/tests/rls-dotnet.sql`.
+
+Hiện backend mới hỗ trợ đăng nhập JWT và CRUD sinh viên, học phần, giảng viên, học kỳ theo tenant; frontend dùng API thật. Chưa có lớp/ghi danh, thi cử .NET, refresh token, RabbitMQ, Redis và toàn bộ stack mục tiêu. Chi tiết ở `TASKS.md`.
+
+Báo cáo build, kiểm thử, container, endpoint và các giới hạn: [Phase 2 implementation report](docs/phase2-implementation-report.md).

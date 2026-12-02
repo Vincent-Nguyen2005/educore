@@ -1,0 +1,51 @@
+services:
+  net-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: educore_net
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    volumes:
+      - net_pgdata:/var/lib/postgresql/data
+      - ./infrastructure/docker/net-db-init/01-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+      - ./database/migrations:/migrations:ro
+      - ./database/tests:/tests:ro
+    ports:
+      - "127.0.0.1:5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d educore_net"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+  net-api:
+    build:
+      context: .
+      dockerfile: src/EduCore.Api/Dockerfile.local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+      Jwt__Key: ${JWT_KEY:?set JWT_KEY}
+      Jwt__Issuer: EduCore.Local
+      Jwt__Audience: EduCore.Frontend
+      Tenants__a__Id: 11111111-1111-4111-8111-111111111111
+      Tenants__b__Id: 22222222-2222-4222-8222-222222222222
+      DemoSeed__AdminEmail: ${DEMO_ADMIN_EMAIL:?set DEMO_ADMIN_EMAIL}
+      DemoSeed__AdminPassword: ${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD}
+    ports:
+      - "8082:8080"
+    depends_on:
+      net-db:
+        condition: service_healthy
+    restart: unless-stopped
+  net-web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.local
+    ports:
+      - "127.0.0.1:5174:80"
+    depends_on:
+      - net-api
+    restart: unless-stopped
+volumes:
+  net_pgdata:
