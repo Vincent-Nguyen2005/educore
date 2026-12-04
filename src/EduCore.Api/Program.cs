@@ -58,6 +58,9 @@ builder.Services.AddRateLimiter(options =>
     };
 });
 builder.Services.AddSingleton<RedisExamCache>();
+builder.Services.AddSingleton<SubmissionConcurrency>();
+builder.Services.AddHttpClient();
+if (!string.IsNullOrWhiteSpace(builder.Configuration["Plugin:Notification:Uri"])) builder.Services.AddHostedService<PluginDispatchWorker>();
 if (builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService<SubmissionWorker>();
 else if (!builder.Configuration.GetValue<bool>("DisablePublisher") && !string.IsNullOrWhiteSpace(builder.Configuration["RabbitMq:Uri"]))
     builder.Services.AddHostedService<OutboxPublisher>();
@@ -76,6 +79,7 @@ app.MapGet("/api/version", () => Results.Ok(new { name = "EduCore.Api", version 
 app.MapAcademicEndpoints();
 app.MapExamEndpoints();
 app.MapGradingEndpoints();
+app.MapPluginEndpoints();
 
 app.MapPost("/api/auth/login", async (LoginRequest request, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
 {

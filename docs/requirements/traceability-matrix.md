@@ -72,3 +72,18 @@ Các hàng baseline ở bảng đầu ghi trạng thái tại 28/11; bảng này
 | REQ-18/19/20 | 8K/60s load và burst, reconcile PostgreSQL | [raw 8K/60](../../results/qa01-dotnet-8000-60-31a5079f83d1.json), [report](../phase3-part2-report.md) | **Fail QA-01**: elapsed 80,77s, p95 2.737ms; burst fail; noisy neighbor Pending |
 | REQ-21 | API restart, broker/worker stop/start | [exam test](../../tests/integration-exam-dotnet.ps1) PASS; API RTO 9,29s | In Progress: worker crash commit/ACK, browser offline RPO Pending |
 | REQ-24 | Local API/web/DB/RabbitMQ/Redis/worker containers | [compose](../../compose.dotnet.yaml), [startup](../../scripts/start-dotnet-stack.ps1) PASS | In Progress: plugin service của .NET Pending |
+
+### Bằng chứng Phase 4 Part 2 — 04/12/2026
+
+| ID | Phạm vi đã kiểm chứng | Bằng chứng | Trạng thái yêu cầu đầy đủ |
+|---|---|---|---|
+| REQ-18/19/20 | Giới hạn đồng thời theo tenant, benchmark A/B và 8K load | [report](../phase4-part2-report.md), [harness](../../tests/benchmark-noisy-neighbor.ps1), [8K/55s](../../results/qa01-dotnet-8000-55-4e408352d5eb.json), [8K/5s](../../results/qa01-dotnet-8000-5-f67200b635b3.json) | **Fail**: burst 4.435/8.000 ACK, 4 commit không được client thấy ACK; A p95 vẫn ~30× standalone khi B tải |
+| REQ-21 | Browser process close/reopen, crash worker trước commit và sau commit/trước ACK | [browser](../../results/qa02-browser-close-reopen-20261204-190608.json), [before](../../results/qa02-worker-beforecommit-20261204-191222.json), [after](../../results/qa02-worker-aftercommitbeforeack-20261204-191302.json) | In Progress: shell/draft sống qua offline reopen nhưng UI thi cần online reauthentication; hai checkpoint worker PASS 1 submission/1 receipt |
+| REQ-15/16 | RLS và JWT/CRUD regression sau giới hạn tài nguyên | [RLS](../../tests/run-rls-dotnet.ps1) 19 assertions, [HTTP](../../tests/integration-dotnet.ps1) PASS | In Progress: loaded pool, membership revocation, plugin/backup isolation |
+
+### Phase 4 Part 2 plugin evidence, 04/12/2026
+
+| Requirement | Implemented and tested | Remaining |
+|---|---|---|
+| REQ-15/16, QA-03 | Migration 008 applies FORCE RLS to tenant plugin installations, deliveries and audit. [RLS runner](../../tests/EduCore.RlsTests/Program.cs) passed 23 assertions across 17 tenant tables, including 100 interleaved A/B requests on a pool of two connections. | Membership revocation and selective restore isolation. |
+| QA-04 plugin lifecycle | [Lifecycle test](../../tests/integration-plugin-dotnet.ps1) passed A install/enable, one notification, disable, B isolation and uninstall without core restart. [Outage test](../../tests/integration-plugin-outage-dotnet.ps1) passed core processing during plugin outage, retry, restart and exactly one journal event. | Grading/dashboard extension points, invalid manifest and version compatibility tests. |

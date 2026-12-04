@@ -160,7 +160,9 @@ public static class ExamEndpoints
                 };
             }
             finally { await db.Database.CloseConnectionAsync(); }
-        }).RequireRateLimiting("submissions");
+        }).RequireRateLimiting("submissions")
+          .AddEndpointFilter(async (context, next) =>
+              await context.HttpContext.RequestServices.GetRequiredService<SubmissionConcurrency>().InvokeAsync(context, next));
         student.MapGet("/receipts/{receiptId:guid}", async (Guid receiptId, HttpContext http, TenantDbSession session, CancellationToken ct) =>
         {
             var studentId = StudentId(http);

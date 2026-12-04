@@ -1,0 +1,32 @@
+{
+  "run": "e2fd860c6397",
+  "tenant": "b",
+  "count": 2000,
+  "seconds": 10,
+  "maxConcurrent": 200,
+  "elapsedSeconds": 17.22,
+  "acknowledged": 2000,
+  "errors": 0,
+  "generated": 2000,
+  "timeouts": 0,
+  "droppedFromArrivalWindow": 780,
+  "lastAcknowledgedAtSeconds": 17.22,
+  "statusCodes": {
+    "202": 2000
+  },
+  "requestsStartedWithinSchedule": 1220,
+  "acknowledgedWithinSchedule": 1020,
+  "requestsStartedWithin60Seconds": 2000,
+  "acknowledgedWithin60Seconds": 2000,
+  "p50Ms": 1548.26,
+  "p95Ms": 4334.96,
+  "p99Ms": 5275.69,
+  "throughputPerSecond": 116.15,
+  "processed": 2000,
+  "persisted": 2000,
+  "duplicates": 0,
+  "drainSeconds": 32.45,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0,
+  "acknowledgedReceiptIdsMatched": 2000
+}

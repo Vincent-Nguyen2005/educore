@@ -3,6 +3,7 @@
     <Project Path="src/EduCore.Api/EduCore.Api.csproj" />
     <Project Path="src/EduCore.Domain/EduCore.Domain.csproj" />
     <Project Path="src/EduCore.Infrastructure/EduCore.Infrastructure.csproj" />
+    <Project Path="src/EduCore.NotificationPlugin/EduCore.NotificationPlugin.csproj" />
     <Project Path="src/EduCore.Provisioning/EduCore.Provisioning.csproj" />
   </Folder>
   <Folder Name="/tests/">

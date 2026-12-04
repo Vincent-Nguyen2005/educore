@@ -68,13 +68,14 @@ try
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relname IN ('app_users','students','courses','lecturers','semesters',
               'exams','questions','exam_attempts','exam_submissions','submission_receipts','submission_outbox',
-              'grading_formulas','grading_audit','grade_results')
+              'grading_formulas','grading_audit','grade_results',
+              'tenant_plugins','plugin_deliveries','plugin_audit')
               AND c.relrowsecurity AND c.relforcerowsecurity
               AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
               AND (SELECT count(DISTINCT p.polcmd) FROM pg_policy p WHERE p.polrelid = c.oid
                    AND p.polcmd IN ('r','a','w','d')) = 4
             """, c);
-        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == 14, "all fourteen tables FORCE RLS with four operation policies and different owner");
+        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == 17, "all seventeen tenant tables FORCE RLS with four operation policies and different owner");
         try
         {
             await using var forbiddenCatalogWrite = new NpgsqlCommand("INSERT INTO public.tenant_registry (\"Id\",\"Slug\",\"State\") VALUES (gen_random_uuid(),'forbidden-test','Active')", c);
@@ -109,6 +110,9 @@ try
     var pidA = await InTenant(tenantA, async (c, tx) =>
     {
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.grading_formulas WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "grading formulas cannot be read across tenants");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.tenant_plugins WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin installations cannot be read across tenants");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.plugin_deliveries WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin deliveries cannot be read across tenants");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.plugin_audit WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin audit cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "raw SELECT cannot see B");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students") >= 1, "raw SELECT sees A");
         Check(await Scalar(c, tx, "UPDATE public.students SET \"FullName\" = 'temporary' RETURNING 1") >= 1, "UPDATE own row without WHERE");
@@ -146,6 +150,11 @@ try
     var concurrent = await Task.WhenAll(new[] { tenantA, tenantB }.Select(t => InTenant(t, async (c, tx) =>
         await Scalar(c, tx, $"SELECT count(*) FROM public.students WHERE \"StudentNumber\" = '{marker}{(t == tenantA ? "B" : "A")}'"))));
     Check(concurrent.All(count => count == 0), "concurrent A/B transactions isolated");
+    var pooled = await Task.WhenAll(Enumerable.Range(0, 100).Select(i => InTenant(i % 2 == 0 ? tenantA : tenantB,
+        async (c, tx) => await Scalar(c, tx,
+            $"SELECT count(*) FROM public.students WHERE \"Id\" = '{(i % 2 == 0 ? aId : bId)}' AND \"TenantId\" = '{(i % 2 == 0 ? tenantA : tenantB)}'") == 1 &&
+            await Scalar(c, tx, $"SELECT count(*) FROM public.students WHERE \"Id\" = '{(i % 2 == 0 ? bId : aId)}'") == 0)));
+    Check(pooled.All(x => x), "100 interleaved A/B requests on two pooled connections remain isolated");
     Console.WriteLine($"PASS: {passed.Count} RLS assertions; physical backend PID {pidA} reused");
 }
 finally

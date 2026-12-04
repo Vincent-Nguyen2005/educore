@@ -20,6 +20,10 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
     public DbSet<GradingFormula> GradingFormulas => Set<GradingFormula>();
     public DbSet<GradingAudit> GradingAudit => Set<GradingAudit>();
     public DbSet<GradeResult> GradeResults => Set<GradeResult>();
+    public DbSet<PluginCatalog> PluginCatalog => Set<PluginCatalog>();
+    public DbSet<TenantPlugin> TenantPlugins => Set<TenantPlugin>();
+    public DbSet<PluginDelivery> PluginDeliveries => Set<PluginDelivery>();
+    public DbSet<PluginAudit> PluginAudit => Set<PluginAudit>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -145,6 +149,42 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.Total).HasPrecision(5, 2);
             entity.HasOne<Student>().WithMany().HasForeignKey(x => new { x.TenantId, x.StudentId });
             entity.HasOne<GradingFormula>().WithMany().HasForeignKey(x => new { x.TenantId, x.FormulaVersion });
+        });
+        modelBuilder.Entity<PluginCatalog>(entity =>
+        {
+            entity.ToTable("plugin_catalog"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasMaxLength(64);
+            entity.Property(x => x.Version).HasMaxLength(32);
+            entity.Property(x => x.ExtensionPoint).HasMaxLength(64);
+            entity.Property(x => x.EndpointKey).HasMaxLength(64);
+            entity.Property(x => x.Permission).HasMaxLength(64);
+        });
+        modelBuilder.Entity<TenantPlugin>(entity =>
+        {
+            entity.ToTable("tenant_plugins"); entity.HasKey(x => new { x.TenantId, x.PluginId });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.PluginId).HasMaxLength(64);
+            entity.Property(x => x.State).HasMaxLength(16);
+            entity.HasOne<PluginCatalog>().WithMany().HasForeignKey(x => x.PluginId);
+        });
+        modelBuilder.Entity<PluginDelivery>(entity =>
+        {
+            entity.ToTable("plugin_deliveries"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.PluginId).HasMaxLength(64);
+            entity.Property(x => x.Status).HasMaxLength(16);
+            entity.Property(x => x.LastError).HasMaxLength(200);
+            entity.HasIndex(x => new { x.TenantId, x.ReceiptId, x.PluginId }).IsUnique();
+            entity.HasOne<SubmissionReceipt>().WithMany().HasForeignKey(x => new { x.TenantId, x.ReceiptId });
+            entity.HasOne<TenantPlugin>().WithMany().HasForeignKey(x => new { x.TenantId, x.PluginId });
+        });
+        modelBuilder.Entity<PluginAudit>(entity =>
+        {
+            entity.ToTable("plugin_audit"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.PluginId).HasMaxLength(64);
+            entity.Property(x => x.Action).HasMaxLength(32);
+            entity.HasOne<TenantPlugin>().WithMany().HasForeignKey(x => new { x.TenantId, x.PluginId });
         });
     }
 }

@@ -98,3 +98,17 @@ Kiểm tra cuối 04/12: `dotnet build EduCore.slnx --no-restore` PASS 0 warning
 | Noisy neighbor | **Fail / In Progress** | A riêng p95 109,30ms; A đồng thời B 2.000/10s p95 11.657,43ms, chỉ 65/100 ACK trong 10s. 0 receipt mất/trùng. Cần giới hạn tải công bằng và đo lại; xem `docs/phase4-report.md`. |
 
 Regression sau sửa offline: `dotnet build EduCore.slnx --no-restore` PASS 0 warning/error; `npm.cmd run build` PASS; `dotnet test EduCore.slnx --no-restore` 6/6 PASS; exam integration PASS; JWT/CRUD integration PASS; RLS 19/19 PASS. Docker net-db, net-api, net-web, net-rabbit, net-redis, net-publisher, net-worker đang chạy. Không commit/push.
+
+## Phase 4 Part 2 — tiếp tục ngày 04/12/2026
+
+| Task | Trạng thái | Bằng chứng và điểm tiếp tục |
+|---|---|---|
+| Noisy Neighbor | **Fail / In Progress** | Benchmark A 100/10s + B 2.000/10s có chung mốc UTC. A p95 giảm từ 11.328ms xuống 1.643ms với cổng đồng thời theo tenant, B 2.000/2.000 ACK, 0 mất/trùng. A riêng p95 55ms nên mức suy giảm vẫn ~30 lần, không đạt mục tiêu đề xuất 2×. Xem `docs/phase4-part2-report.md`. Cần đo thread pool, DB/queue theo thời gian và thử cô lập tài nguyên sâu hơn. |
+| QA-01 burst | **Fail / In Progress** | 8K/55s: 8.000 ACK trước 60s, p95 503ms, 0 mất/trùng. 8K/5s: 4.435 ACK, 3.565 lỗi client, 4 commit không có client ACK, 0 trùng; raw JSON được giữ. Chưa đạt burst, cần capacity/scaling và retry/status lookup cho ACK mơ hồ. |
+| QA-02 close/reopen | **In Progress** | Playwright persistent Edge đóng toàn bộ process rồi mở lại offline: shell và draft còn; UI thi không mở trước khi xác thực lại online. Sau login khôi phục đáp án, PostgreSQL 1 submission/1 receipt. Cần thiết kế offline authentication không làm lộ dữ liệu trên thiết bị dùng chung trước khi coi PASS. |
+| QA-02 worker crash | Done cho 2 checkpoint đã thử | FaultTest-only injection trước commit: rollback rồi xử lý lại, recovery 7,01s; sau commit/trước ACK: redelivery idempotent, recovery 2,69s. Mỗi case 1 submission/1 receipt. Các failure scenario khác và RPO/RTO toàn hệ thống vẫn In Progress. |
+| QA-03 regression | In Progress | 23 RLS assertions trên 17 bảng, 100 yêu cầu A/B xen kẽ qua pool hai kết nối, JWT/CRUD và grading integration PASS. Membership revocation, Redis/queue/restore isolation còn Pending. |
+| Plugin .NET / QA-04 | In Progress | Registry + FORCE RLS, manifest allowlist, operator approve/revoke, .NET notification process, tenant lifecycle, HMAC, retry và outage recovery PASS; xem `results/qa04-plugin-20261204-194041.json` và `results/qa04-plugin-outage-20261204-204434.json`. Grading/dashboard extension, invalid manifest và compatibility integration Pending. |
+| QA-05, tenant backup/restore, migration 50 tenant | Pending | Chưa kiểm chứng thêm trong đợt này. Không thay đổi ADR Proposed. |
+
+Lệnh đã chạy: `dotnet build EduCore.slnx --no-restore`, `dotnet test EduCore.slnx --no-restore`, `npm.cmd run build`, `scripts/start-dotnet-stack.ps1`, `tests/benchmark-noisy-neighbor.ps1`, `tests/run-load-dotnet.ps1` (8K/55s và 8K/5s), `tests/run-browser-close-reopen.ps1`, `tests/integration-worker-fault-dotnet.ps1` ở cả hai checkpoint, `tests/integration-exam-dotnet.ps1`, `tests/integration-dotnet.ps1`, `tests/integration-grading-dotnet.ps1`, `tests/run-rls-dotnet.ps1`. Chi tiết và raw evidence: `docs/phase4-part2-report.md`. Chưa commit/push.

@@ -11,7 +11,8 @@ try {
         @{ File = '004_attempt_autosave.sql'; Check = "SELECT column_name FROM information_schema.columns WHERE table_name='exam_attempts' AND column_name='AnswerRevision'" },
         @{ File = '005_grading.sql'; Check = "SELECT to_regclass('public.grading_formulas')" },
         @{ File = '006_tenant_registry.sql'; Check = "SELECT to_regclass('public.tenant_registry')" },
-        @{ File = '007_submission_hot_path.sql'; Check = "SELECT to_regprocedure('public.submit_exam(uuid,uuid,uuid,uuid,uuid,jsonb)')" }
+        @{ File = '007_submission_hot_path.sql'; Check = "SELECT to_regprocedure('public.submit_exam(uuid,uuid,uuid,uuid,uuid,jsonb)')" },
+        @{ File = '008_plugin_registry.sql'; Check = "SELECT to_regclass('public.plugin_catalog')" }
     )
     foreach ($migration in $migrations) {
         $found = docker compose --env-file .env.dotnet -f compose.dotnet.yaml exec -T net-db psql -U postgres -d educore_net -Atc $migration.Check

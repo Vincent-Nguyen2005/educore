@@ -141,3 +141,45 @@ public sealed class GradeResult
     public decimal Total { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public sealed class PluginCatalog
+{
+    public required string Id { get; set; }
+    public required string Version { get; set; }
+    public required string ExtensionPoint { get; set; }
+    public required string EndpointKey { get; set; }
+    public required string Permission { get; set; }
+    public int MinCoreVersion { get; set; }
+    public bool Approved { get; set; }
+}
+
+public sealed class TenantPlugin
+{
+    public Guid TenantId { get; set; }
+    public required string PluginId { get; set; }
+    public string State { get; set; } = "Installed";
+    public DateTimeOffset InstalledAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class PluginDelivery
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ReceiptId { get; set; }
+    public required string PluginId { get; set; }
+    public string Status { get; set; } = "Pending";
+    public int Attempts { get; set; }
+    public DateTimeOffset NextAttemptAt { get; set; } = DateTimeOffset.UtcNow;
+    public string? LastError { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
+public sealed class PluginAudit
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public required string PluginId { get; set; }
+    public required string Action { get; set; }
+    public Guid ActorId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}

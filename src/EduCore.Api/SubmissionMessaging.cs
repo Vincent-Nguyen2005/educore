@@ -92,7 +92,7 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
 }
 
 public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog catalog, IConfiguration config,
-    ILogger<SubmissionWorker> logger) : BackgroundService
+    IHostEnvironment environment, ILogger<SubmissionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -128,10 +128,22 @@ public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog 
                             {
                                 submission.Status = "Processed";
                                 receipt.Status = "Processed";
+                                var plugins = await db.TenantPlugins.AsNoTracking()
+                                    .Where(x => x.State == "Enabled" && db.PluginCatalog.Any(c =>
+                                        c.Id == x.PluginId && c.Approved && c.EndpointKey == "notification" && c.ExtensionPoint == "submission.accepted"))
+                                    .Select(x => x.PluginId).ToListAsync();
+                                foreach (var pluginId in plugins)
+                                    db.PluginDeliveries.Add(new EduCore.Domain.PluginDelivery
+                                    {
+                                        TenantId = message.TenantId, Id = Guid.NewGuid(), ReceiptId = receipt.Id,
+                                        PluginId = pluginId
+                                    });
                                 await db.SaveChangesAsync();
+                                CrashAtCheckpoint(message.ReceiptId, "BeforeCommit");
                             }
                             return true;
                         }, CancellationToken.None);
+                        if (found) CrashAtCheckpoint(message.ReceiptId, "AfterCommitBeforeAck");
                         if (found) await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false);
                         else await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false);
                     }
@@ -152,5 +164,16 @@ public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog 
                 await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
             }
         }
+    }
+
+    private void CrashAtCheckpoint(Guid receiptId, string stage)
+    {
+        if (!environment.IsEnvironment("FaultTest") || !config.GetValue<bool>("FaultInjection:Enabled") ||
+            !Guid.TryParse(config["FaultInjection:ReceiptId"], out var selected) || selected != receiptId ||
+            config["FaultInjection:Stage"] != stage) return;
+        var marker = $"FAULT_INJECTION checkpoint={stage} receipt={receiptId}";
+        Console.Error.WriteLine(marker);
+        Console.Error.Flush();
+        Environment.FailFast(marker);
     }
 }

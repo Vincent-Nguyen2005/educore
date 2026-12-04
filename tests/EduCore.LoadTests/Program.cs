@@ -82,6 +82,13 @@ try
     var completedAt = new double[count];
     using var limit = new SemaphoreSlim(maxConcurrent);
     safeToClean = false;
+    var scheduledStart = Environment.GetEnvironmentVariable("EDUCORE_LOAD_START_AT_UTC");
+    if (!string.IsNullOrWhiteSpace(scheduledStart))
+    {
+        var startsAt = DateTimeOffset.Parse(scheduledStart, System.Globalization.CultureInfo.InvariantCulture);
+        var remaining = startsAt - DateTimeOffset.UtcNow;
+        if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
+    }
     var watch = Stopwatch.StartNew();
     var tasks = targets.Select(async (target, index) =>
     {
@@ -181,7 +188,7 @@ try
 }
 finally
 {
-    if (!safeToClean) Console.Error.WriteLine($"Load run {run} retains test rows for investigation because acknowledged submissions did not drain");
+    if (!safeToClean) Console.Error.WriteLine($"Load run {run} retains test rows because receipt reconciliation was not exact (for example, a commit without client ACK)");
     else
     {
     await Execute("DELETE FROM public.submission_outbox WHERE \"TenantId\"=@t AND \"ReceiptId\" IN (SELECT r.\"Id\" FROM public.submission_receipts r JOIN public.exam_submissions s ON (r.\"TenantId\",r.\"SubmissionId\")=(s.\"TenantId\",s.\"Id\") JOIN public.exam_attempts a ON (s.\"TenantId\",s.\"AttemptId\")=(a.\"TenantId\",a.\"Id\") WHERE a.\"ExamId\"=@e)", ("t", tenantId), ("e", examId));

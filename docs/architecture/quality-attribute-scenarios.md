@@ -4,6 +4,8 @@
 
 **Cập nhật 02/12/2026:** QA-03 đã có bằng chứng RLS SQL và HTTP cross-tenant cho các bảng .NET hiện có, nhưng thử nghiệm connection pool luân phiên dưới tải và tiêu chí toàn hệ thống chưa xong; scenario vẫn Pending. Xem [báo cáo Phase 2](../phase2-implementation-report.md).
 
+**Đo Phase 4 Part 2 (04/12/2026):** [báo cáo và raw evidence](../phase4-part2-report.md) cho thấy 8K/55s thường đạt 8.000 ACK trước 60s và p95 503ms, nhưng 8K/5s chỉ đạt 4.435 ACK và có 4 commit không được client thấy ACK; QA-01 vẫn Fail. Noisy Neighbor A p95 giảm từ 11,33s xuống 1,64s khi B phát 2.000/10s, nhưng vẫn ~30× baseline A 55ms. QA-02 crash ở hai checkpoint đã thử đạt; offline mở lại browser process chỉ có app shell và draft, UI thi cần online login. QA-03 đạt 23 RLS assertions trên 17 bảng, gồm 100 yêu cầu A/B xen kẽ qua pool hai kết nối. QA-04 có notification plugin lifecycle và outage recovery đạt nhưng còn grading/dashboard extension; QA-05 vẫn thiếu plugin defaults và fault injection.
+
 ## QA-01 — 8.000 sinh viên nộp bài trong 60 giây
 
 | Trường | Nội dung |

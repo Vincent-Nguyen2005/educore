@@ -26,6 +26,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       DisablePublisher: "true"
+      SubmissionAdmission__Tenants__b__PermitLimit: "16"
       ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=40
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
       Redis__Endpoint: net-redis:6379
@@ -90,6 +91,8 @@ services:
     environment:
       ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=20
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
+      Plugin__Notification__Uri: http://net-notification-plugin:8080/v1/submissions
+      Plugin__SharedKey: ${NOTIFICATION_PLUGIN_KEY:?set NOTIFICATION_PLUGIN_KEY}
       Jwt__Key: ${JWT_KEY:?set JWT_KEY}
       Jwt__Issuer: EduCore.Local
       Jwt__Audience: EduCore.Frontend
@@ -100,6 +103,20 @@ services:
         condition: service_healthy
       net-rabbit:
         condition: service_healthy
+    restart: unless-stopped
+  net-notification-plugin:
+    build:
+      context: .
+      dockerfile: src/EduCore.NotificationPlugin/Dockerfile.local
+    environment:
+      Plugin__SharedKey: ${NOTIFICATION_PLUGIN_KEY:?set NOTIFICATION_PLUGIN_KEY}
+      Plugin__StorePath: /data/notifications.jsonl
+    volumes:
+      - net_notificationdata:/data
+    healthcheck:
+      test: ["CMD", "dotnet", "EduCore.NotificationPlugin.dll", "--health"]
+      interval: 10s
+      retries: 10
     restart: unless-stopped
   net-web:
     build:
@@ -114,3 +131,4 @@ volumes:
   net_pgdata:
   net_rabbitdata:
   net_redisdata:
+  net_notificationdata:

@@ -1,0 +1,9 @@
+{
+    "stage":  "BeforeCommit",
+    "afterCrash":  "Accepted|Pending|1|1",
+    "duplicateSubmissions":  0,
+    "receiptId":  "6ef441f2-1f83-4c2a-b233-43d896c8bcf9",
+    "checkpointSeen":  true,
+    "attemptId":  "9da95836-2d61-4bba-bef0-afefedd4fa61",
+    "afterRecovery":  "Processed|Processed|1|1"
+}

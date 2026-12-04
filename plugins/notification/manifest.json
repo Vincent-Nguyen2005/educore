@@ -1,0 +1,8 @@
+{
+  "id": "notification",
+  "version": "1.0.0",
+  "extensionPoint": "submission.accepted",
+  "endpointKey": "notification",
+  "permission": "receipt.read",
+  "minCoreVersion": 1
+}

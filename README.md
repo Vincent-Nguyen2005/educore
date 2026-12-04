@@ -71,7 +71,7 @@ Truy cập `http://127.0.0.1:5173`, chọn tenant A hoặc B và đăng nhập b
 
 Kiểm thử đã chạy: `dotnet test EduCore.slnx --no-restore`, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/integration-dotnet.ps1`, `npm.cmd run build` trong `frontend`. SQL `database/migrations/001_dotnet_shared_schema.sql` được áp dụng vào database mới bởi init script khi volume mới được tạo. Vai trò `educore_app` không có BYPASSRLS; test SQL nằm ở `database/tests/rls-dotnet.sql`.
 
-Tình trạng .NET mới nhất ngày 04/12/2026: JWT/RBAC, CRUD học vụ cơ bản, exam/attempt/receipt, autosave, RabbitMQ outbox/worker, Redis cache, grading và runtime Tenant C onboarding đã chạy. Lớp/ghi danh, refresh/logout, plugin .NET và các kiểm chứng còn thiếu nằm trong [TASKS](TASKS.md). QA-01 vẫn chưa đạt vì burst 8K/5s thất bại; các lần chạy 8K/55s đạt, xem [báo cáo Phase 4](docs/phase4-report.md). [Báo cáo Phase 2](docs/phase2-implementation-report.md) phản ánh trạng thái trước đó.
+Tình trạng .NET mới nhất ngày 04/12/2026: JWT/RBAC, CRUD học vụ cơ bản, exam/attempt/receipt, autosave, RabbitMQ outbox/worker, Redis cache, grading, notification plugin .NET và runtime Tenant C onboarding đã chạy. Lớp/ghi danh, refresh/logout, grading/dashboard plugin extension và các kiểm chứng còn thiếu nằm trong [TASKS](TASKS.md). QA-01 vẫn chưa đạt vì burst 8K/5s thất bại; các lần chạy 8K/55s đạt, xem [báo cáo Phase 4](docs/phase4-report.md). [Báo cáo Phase 2](docs/phase2-implementation-report.md) phản ánh trạng thái trước đó.
 
 ### Chạy stack .NET local hiện tại
 
@@ -96,3 +96,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-provisioni
 ```
 
 Xem [báo cáo Phase 3 Part 2](docs/phase3-part2-report.md) để biết số liệu tải và các biến thể outage trước tối ưu. [Báo cáo Phase 4](docs/phase4-report.md) ghi kết quả 8K/55s, burst còn thất bại, browser offline reload và regression mới nhất. Không dùng tài khoản demo local cho môi trường public.
+
+[Báo cáo Phase 4 Part 2](docs/phase4-part2-report.md) ghi benchmark Noisy Neighbor có cùng mốc bắt đầu, 8K/55s và 8K/5s sau giới hạn đồng thời, kiểm thử đóng/mở trình duyệt thật và crash worker tại đúng checkpoint. QA-01 và Noisy Neighbor vẫn chưa đạt. `SubmissionAdmission` mặc định 40 request nộp bài đồng thời/tenant và hàng chờ tối đa 2.000; compose local đặt Tenant B ở mức 16. Có thể cấu hình `SubmissionAdmission:Tenants:<slug>:PermitLimit`/`QueueLimit` và các mục `SubmissionAdmission:Schedules:<name>` với `Tenant`, `StartsAtUtc`, `EndsAtUtc`, `PermitLimit`, `QueueLimit`. Khung giờ do operator cấu hình; hiện chưa đọc lịch thi hoặc tự scale container.
+
+Notification plugin chạy ở container riêng. Operator dùng `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/plugin-approval.ps1 -Action Approve` sau khi kiểm tra manifest; `-Action Revoke` thu hồi phê duyệt. TenantAdmin cài/bật/tắt/gỡ tại `/api/plugins/notification`. `NOTIFICATION_PLUGIN_KEY` cần giá trị ngẫu nhiên riêng tối thiểu 32 byte trong `.env.dotnet` local; file example chỉ chứa placeholder. Kiểm thử plugin: `powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-plugin-dotnet.ps1` và `tests/integration-plugin-outage-dotnet.ps1` (bài thứ hai tạm dừng container plugin rồi tự khởi động lại). Chỉ notification extension đã triển khai.
