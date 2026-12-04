@@ -1,0 +1,23 @@
+{
+  "run": "01723c956cba",
+  "count": 8000,
+  "seconds": 5,
+  "maxConcurrent": 2000,
+  "elapsedSeconds": 74.08,
+  "acknowledged": 2701,
+  "errors": 5299,
+  "statusCodes": {
+    "202": 2701,
+    "0": 5299
+  },
+  "requestsStartedWithinSchedule": 1527,
+  "acknowledgedWithinSchedule": 2,
+  "p95Ms": 28764.63,
+  "p99Ms": 29760.51,
+  "throughputPerSecond": 36.46,
+  "processed": 2713,
+  "persisted": 2713,
+  "duplicates": 0,
+  "drainSeconds": 62.46,
+  "lost": -12
+}

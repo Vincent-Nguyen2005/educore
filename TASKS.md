@@ -57,3 +57,44 @@ Trạng thái dưới đây phản ánh **hệ thống .NET mới**. Các dòng 
 | 2.7 Docker integration | In Progress | PostgreSQL mới healthy, API/web image build và container chạy; `scripts/start-dotnet-stack.ps1` PASS, web trả HTTP 200, kiểm thử API qua web proxy PASS. RabbitMQ/Redis/worker của stack .NET Pending. |
 | 2.8 QA | In Progress | xUnit 4/4 PASS, integration HTTP qua web proxy PASS cho bốn bảng, SQL RLS PASS; chưa có E2E browser sau đăng nhập, load test và 5 quality scenario cho stack mới. |
 | 2.9 Architecture docs | In Progress | README và TASKS cập nhật; C4/AWS/ERD/matrix/ADR cho implementation mới vẫn cần đồng bộ. |
+
+## Phase 3 — kiểm chứng ngày 04/12/2026
+
+| Hạng mục | Trạng thái | Bằng chứng và việc còn lại |
+|---|---|---|
+| ADR multi-tenancy | In Progress | `adr/008-tenancy-decision-matrix.md` so sánh 4 phương án bằng ma trận có trọng số. Vẫn Proposed; cần stakeholder chấp thuận và số đo tải/restore. |
+| QA-03 tenant isolation | In Progress | `tests/EduCore.RlsTests` PASS 15 assertions trên PostgreSQL thật bằng `educore_app`: 5 bảng FORCE RLS, SELECT/UPDATE/DELETE raw SQL, INSERT/UPDATE sai tenant, context thiếu/sai, A/B đồng thời, cùng physical connection dùng lại. `tests/integration-dotnet.ps1` PASS JWT và cross-tenant CRUD. Chưa có membership revocation, FK ghép tenant, test tải connection pool và bảng nghiệp vụ tương lai. |
+| QA-01 submission burst | Pending | Stack .NET chưa có exam/attempt/receipt/outbox/RabbitMQ worker; không có kết quả k6 8K/60s cho .NET. |
+| QA-02 restart recovery | Pending | Chưa có exam autosave/IndexedDB hoặc đo RPO/RTO cho .NET. |
+| QA-04 grading/plugins | Pending | Chưa có .NET grading/version/plugin contract. |
+| QA-05 tenant onboarding | Pending | Tenant catalog .NET vẫn lấy từ cấu hình tĩnh. |
+
+Lệnh đã chạy: `dotnet build tests/EduCore.RlsTests/EduCore.RlsTests.csproj` PASS 0 warnings/errors; `dotnet test EduCore.slnx --no-restore` PASS 4/4; `powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-rls-dotnet.ps1` PASS 15 assertions; `powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-dotnet.ps1` PASS. Docker Desktop được khởi động, `net-db`, `net-api`, `net-web` đang chạy. Không đánh dấu bất kỳ quality scenario nào Done.
+
+## Phase 3 Part 2 — kết quả mới nhất 04/12/2026
+
+| Hạng mục | Trạng thái | Bằng chứng / thiếu sót |
+|---|---|---|
+| ADR multi-tenancy | In Progress | ADR-008 giữ Proposed; shared schema và database-per-tenant cùng 365/500. .NET tiếp tục kiểm chứng shared schema, Python vẫn baseline riêng. |
+| QA-01 | **Fail** | Receipt/outbox atomic, RabbitMQ confirm/quorum/DLQ, worker idempotent, Redis tenant cache; E2E broker outage PASS. Load 8K/60: 8.000/8.000 202, 0 mất/trùng, nhưng 80,77s thực tế, p95 2,74s; burst thực 5s không đạt. Xem `docs/phase3-part2-report.md`. |
+| QA-02 | In Progress | Autosave server theo revision, React localStorage và retry cùng key; API restart test RTO 9,29s và khôi phục đáp án PASS; worker/broker outage PASS. Chưa có browser offline E2E, restart đúng thời điểm commit/ack hay RPO đo đầy đủ. |
+| QA-03 | In Progress | RLS test 19 assertions trên 14 bảng, composite FK, raw SQL và pool; HTTP tenant isolation PASS. Chưa có membership revocation và pool dưới tải. |
+| QA-04 | In Progress | Grading A=8,2/B=8,3, validation, version/publish/rollback, audit và snapshot điểm PASS; plugin architecture thực sự Pending. |
+| QA-05 | In Progress | CLI tạo Tenant C 18,68s, catalog cập nhật runtime, login/cách ly A-C/idempotent rerun PASS. Plugin default/failure injection/DNS và thời gian nghiệp vụ 24h Pending. |
+| Migration/backup/noisy neighbor | In Progress | Migration 003–006 áp dụng local PASS; restore theo tenant, 50 tenant và noisy-neighbor benchmark Pending. |
+
+Kiểm tra cuối 04/12: `dotnet build EduCore.slnx --no-restore` PASS 0 warnings/errors; `dotnet test EduCore.slnx --no-restore` PASS 6/6; `npm.cmd run build` PASS; migration runner chạy lại PASS; RLS 19/19; integration JWT/CRUD, exam, grading, Tenant C đều PASS. Kết quả tải và giới hạn ở [báo cáo](docs/phase3-part2-report.md). Không commit/push trong đợt này.
+
+## Phase 4 — kết quả tiếp tục 04/12/2026
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| QA-01 | **Fail / In Progress** | Ba lần 8K lịch 55s: 8.000 ACK trước 60s, p95 1,45–1,75s, 0 mất/trùng. Spike 8K/5s thất bại: 3.303 ACK, 4.697 lỗi client, p95 20,13s. Xem `docs/phase4-report.md` và `results/qa01-dotnet-*.json`. |
+| QA-02 | **In Progress** | Browser offline reload PASS; local revision 2 khôi phục, reconnect đồng bộ revision 2, nộp và PostgreSQL xác nhận 1 submission/1 receipt; cache không có API; đổi account/tenant không thấy bản nháp A; deadline server HTTP 409. Chưa thử đóng/mở lại toàn bộ browser, crash commit/ACK, đo RPO đầy đủ. |
+| QA-03 | In Progress | Regression 19 RLS assertions và JWT/CRUD A/B PASS. Membership revocation và pool dưới tải chưa kiểm chứng. |
+| QA-04 | In Progress | Grading từ Phase 3 giữ nguyên; plugin .NET thực sự chưa triển khai. |
+| QA-05 | In Progress | Tenant C từ Phase 3 giữ nguyên; plugin defaults/failure injection chưa làm. |
+| Backup/restore | Pending | Chưa có bài thử tenant-selective restore. |
+| Noisy neighbor | **Fail / In Progress** | A riêng p95 109,30ms; A đồng thời B 2.000/10s p95 11.657,43ms, chỉ 65/100 ACK trong 10s. 0 receipt mất/trùng. Cần giới hạn tải công bằng và đo lại; xem `docs/phase4-report.md`. |
+
+Regression sau sửa offline: `dotnet build EduCore.slnx --no-restore` PASS 0 warning/error; `npm.cmd run build` PASS; `dotnet test EduCore.slnx --no-restore` 6/6 PASS; exam integration PASS; JWT/CRUD integration PASS; RLS 19/19 PASS. Docker net-db, net-api, net-web, net-rabbit, net-redis, net-publisher, net-worker đang chạy. Không commit/push.

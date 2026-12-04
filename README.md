@@ -71,6 +71,28 @@ Truy cập `http://127.0.0.1:5173`, chọn tenant A hoặc B và đăng nhập b
 
 Kiểm thử đã chạy: `dotnet test EduCore.slnx --no-restore`, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/integration-dotnet.ps1`, `npm.cmd run build` trong `frontend`. SQL `database/migrations/001_dotnet_shared_schema.sql` được áp dụng vào database mới bởi init script khi volume mới được tạo. Vai trò `educore_app` không có BYPASSRLS; test SQL nằm ở `database/tests/rls-dotnet.sql`.
 
-Hiện backend mới hỗ trợ đăng nhập JWT và CRUD sinh viên, học phần, giảng viên, học kỳ theo tenant; frontend dùng API thật. Chưa có lớp/ghi danh, thi cử .NET, refresh token, RabbitMQ, Redis và toàn bộ stack mục tiêu. Chi tiết ở `TASKS.md`.
+Tình trạng .NET mới nhất ngày 04/12/2026: JWT/RBAC, CRUD học vụ cơ bản, exam/attempt/receipt, autosave, RabbitMQ outbox/worker, Redis cache, grading và runtime Tenant C onboarding đã chạy. Lớp/ghi danh, refresh/logout, plugin .NET và các kiểm chứng còn thiếu nằm trong [TASKS](TASKS.md). QA-01 vẫn chưa đạt vì burst 8K/5s thất bại; các lần chạy 8K/55s đạt, xem [báo cáo Phase 4](docs/phase4-report.md). [Báo cáo Phase 2](docs/phase2-implementation-report.md) phản ánh trạng thái trước đó.
 
-Báo cáo build, kiểm thử, container, endpoint và các giới hạn: [Phase 2 implementation report](docs/phase2-implementation-report.md).
+### Chạy stack .NET local hiện tại
+
+Tạo `.env.dotnet` từ [.env.dotnet.example](.env.dotnet.example) và thay tất cả placeholder bằng giá trị ngẫu nhiên riêng; file thật đã được gitignore. Docker Desktop, .NET SDK 10 và Node/NPM cần sẵn có. Từ thư mục gốc:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-dotnet-stack.ps1
+```
+
+Script khởi động PostgreSQL, áp dụng migration 001–007 nếu chưa có, publish API, build frontend rồi chạy API/worker/web/RabbitMQ/Redis. Web: `http://127.0.0.1:5174`; API: `http://127.0.0.1:8082`; health: `/health/live`, `/health/ready`. Tenant A/B dùng admin credentials trong `.env.dotnet`. Tenant C có thể tạo bằng `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/provision-tenant.ps1 -Slug c -AdminEmail admin-c@example.local`; script lưu password ngẫu nhiên chỉ trong `.env.dotnet`. Đây là kiến trúc **local**; AWS deployment view trong tài liệu là đề xuất, chưa triển khai.
+
+Kiểm chứng:
+
+```powershell
+dotnet build EduCore.slnx --no-restore
+dotnet test EduCore.slnx --no-restore
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-rls-dotnet.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-dotnet.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-exam-dotnet.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-grading-dotnet.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration-provisioning-dotnet.ps1
+```
+
+Xem [báo cáo Phase 3 Part 2](docs/phase3-part2-report.md) để biết số liệu tải và các biến thể outage trước tối ưu. [Báo cáo Phase 4](docs/phase4-report.md) ghi kết quả 8K/55s, burst còn thất bại, browser offline reload và regression mới nhất. Không dùng tài khoản demo local cho môi trường public.

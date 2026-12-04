@@ -49,3 +49,26 @@ Bảng chính ở trên ghi baseline tại 28/11/2026. Phần triển khai mới
 | REQ-24 | Docker PostgreSQL/API/web trong stack mới | `compose.dotnet.yaml`, `scripts/start-dotnet-stack.ps1`; ba container chạy, API test qua proxy PASS | In Progress: RabbitMQ/Redis/worker stack mới Pending |
 
 Khi đóng một hàng, thay `—` bằng file thật, tên test và raw evidence; ghi môi trường/ngày trong test report. Nếu ADR thay đổi, cập nhật cả mã, diagram và ma trận trong cùng thay đổi. Không nâng `Baseline` lên `Done` chỉ nhờ tài liệu thiết kế.
+
+### Bằng chứng Phase 3 — 04/12/2026
+
+| ID | Phạm vi .NET mới | Bằng chứng thực tế | Trạng thái đầy đủ |
+|---|---|---|---|
+| REQ-06/08/09 | Exam, question, attempt, Student auth, durable submission receipt/outbox, RabbitMQ publisher/worker, Redis cache | `database/migrations/003_exam_submission.sql`; `tests/integration-exam-dotnet.ps1` PASS thường và khi broker dừng | In Progress: chưa đạt 8K/60s; chưa kiểm tra restart API/worker, client autosave |
+| REQ-15/16 | FORCE RLS và bốn policy trên 11 bảng, composite FK tenant cho bảng thi | `tests/EduCore.RlsTests/Program.cs` 17 assertions PASS bằng `educore_app`; HTTP JWT CRUD PASS | In Progress: membership revocation, pool dưới tải |
+| REQ-17 | Queue message mang tenant, worker kiểm tra tenant catalog/receipt; Redis key có tenant prefix | `src/EduCore.Api/SubmissionMessaging.cs`, `RedisExamCache.cs`; E2E PASS | In Progress: cache/queue isolation test A/B độc lập chưa đủ |
+
+### Bằng chứng Phase 3 Part 2 — 04/12/2026
+
+Các hàng baseline ở bảng đầu ghi trạng thái tại 28/11; bảng này là trạng thái triển khai mới nhất.
+
+| ID | Phạm vi đã kiểm chứng | Bằng chứng | Trạng thái yêu cầu đầy đủ |
+|---|---|---|---|
+| REQ-02 | Tenant C runtime, admin, công thức, active sau kiểm tra isolation, lặp lại an toàn; 18,68s | [CLI](../../src/EduCore.Provisioning/Program.cs), [integration](../../tests/integration-provisioning-dotnet.ps1) PASS | In Progress: quota, DNS, plugin và fault injection chưa có |
+| REQ-06/07/08/09 | Exam/attempt, autosave revision, receipt/outbox atomic, publisher confirm, worker và DLQ | [exam test](../../tests/integration-exam-dotnet.ps1) PASS thường, broker/worker outage và API restart; RTO 9,29s | In Progress: offline browser, crash giữa commit/ACK chưa thử |
+| REQ-10/11 | Công thức tenant A/B, validation, publish/rollback, audit, grade snapshot | [grading test](../../tests/integration-grading-dotnet.ps1) PASS; [unit](../../tests/EduCore.UnitTests/GradingTests.cs) PASS | Done cho grading cơ bản; plugin grading extension Pending |
+| REQ-15/16 | FORCE RLS bốn policy trên 14 bảng tenant; app role không BYPASSRLS; FK ghép tenant | [RLS runner](../../tests/EduCore.RlsTests/Program.cs) 19 assertions PASS; [HTTP test](../../tests/integration-dotnet.ps1) PASS | In Progress: membership revocation và pool dưới tải |
+| REQ-17 | Tenant prefix Redis, tenant/receipt lookup trong worker | [cache](../../src/EduCore.Api/RedisExamCache.cs), [worker](../../src/EduCore.Api/SubmissionMessaging.cs) | In Progress: fault isolation và A/B cache collision chưa đủ |
+| REQ-18/19/20 | 8K/60s load và burst, reconcile PostgreSQL | [raw 8K/60](../../results/qa01-dotnet-8000-60-31a5079f83d1.json), [report](../phase3-part2-report.md) | **Fail QA-01**: elapsed 80,77s, p95 2.737ms; burst fail; noisy neighbor Pending |
+| REQ-21 | API restart, broker/worker stop/start | [exam test](../../tests/integration-exam-dotnet.ps1) PASS; API RTO 9,29s | In Progress: worker crash commit/ACK, browser offline RPO Pending |
+| REQ-24 | Local API/web/DB/RabbitMQ/Redis/worker containers | [compose](../../compose.dotnet.yaml), [startup](../../scripts/start-dotnet-stack.ps1) PASS | In Progress: plugin service của .NET Pending |

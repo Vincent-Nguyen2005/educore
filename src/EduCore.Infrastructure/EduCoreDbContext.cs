@@ -11,6 +11,15 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
     public DbSet<Lecturer> Lecturers => Set<Lecturer>();
     public DbSet<Semester> Semesters => Set<Semester>();
     public DbSet<AppUser> Users => Set<AppUser>();
+    public DbSet<Exam> Exams => Set<Exam>();
+    public DbSet<Question> Questions => Set<Question>();
+    public DbSet<ExamAttempt> ExamAttempts => Set<ExamAttempt>();
+    public DbSet<ExamSubmission> ExamSubmissions => Set<ExamSubmission>();
+    public DbSet<SubmissionReceipt> SubmissionReceipts => Set<SubmissionReceipt>();
+    public DbSet<SubmissionOutbox> SubmissionOutbox => Set<SubmissionOutbox>();
+    public DbSet<GradingFormula> GradingFormulas => Set<GradingFormula>();
+    public DbSet<GradingAudit> GradingAudit => Set<GradingAudit>();
+    public DbSet<GradeResult> GradeResults => Set<GradeResult>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -41,6 +50,7 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.PasswordHash).HasMaxLength(500).IsRequired();
             entity.Property(x => x.Role).HasMaxLength(32).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.Email }).IsUnique();
+            entity.HasOne<Student>().WithMany().HasForeignKey(x => new { x.TenantId, x.StudentId });
         });
         modelBuilder.Entity<Lecturer>(entity =>
         {
@@ -60,6 +70,81 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.Code).HasMaxLength(64).IsRequired();
             entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+        });
+        modelBuilder.Entity<Exam>(entity =>
+        {
+            entity.ToTable("exams"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+        });
+        modelBuilder.Entity<Question>(entity =>
+        {
+            entity.ToTable("questions"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Prompt).HasMaxLength(2000).IsRequired();
+            entity.HasOne<Exam>().WithMany().HasForeignKey(x => new { x.TenantId, x.ExamId });
+        });
+        modelBuilder.Entity<ExamAttempt>(entity =>
+        {
+            entity.ToTable("exam_attempts"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.AnswersJson).HasColumnType("jsonb").IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.ExamId, x.StudentId }).IsUnique();
+            entity.HasOne<Exam>().WithMany().HasForeignKey(x => new { x.TenantId, x.ExamId });
+            entity.HasOne<Student>().WithMany().HasForeignKey(x => new { x.TenantId, x.StudentId });
+        });
+        modelBuilder.Entity<ExamSubmission>(entity =>
+        {
+            entity.ToTable("exam_submissions"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.AnswersJson).HasColumnType("jsonb").IsRequired();
+            entity.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.AttemptId }).IsUnique();
+            entity.HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne<ExamAttempt>().WithMany().HasForeignKey(x => new { x.TenantId, x.AttemptId });
+            entity.HasOne<Student>().WithMany().HasForeignKey(x => new { x.TenantId, x.StudentId });
+        });
+        modelBuilder.Entity<SubmissionReceipt>(entity =>
+        {
+            entity.ToTable("submission_receipts"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.SubmissionId }).IsUnique();
+            entity.HasOne<ExamSubmission>().WithMany().HasForeignKey(x => new { x.TenantId, x.SubmissionId });
+        });
+        modelBuilder.Entity<SubmissionOutbox>(entity =>
+        {
+            entity.ToTable("submission_outbox"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.HasIndex(x => new { x.TenantId, x.ReceiptId }).IsUnique();
+            entity.HasOne<SubmissionReceipt>().WithMany().HasForeignKey(x => new { x.TenantId, x.ReceiptId });
+        });
+        modelBuilder.Entity<GradingFormula>(entity =>
+        {
+            entity.ToTable("grading_formulas"); entity.HasKey(x => new { x.TenantId, x.Version });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.AttendanceWeight).HasPrecision(5, 2);
+            entity.Property(x => x.MidtermWeight).HasPrecision(5, 2);
+            entity.Property(x => x.FinalWeight).HasPrecision(5, 2);
+        });
+        modelBuilder.Entity<GradingAudit>(entity =>
+        {
+            entity.ToTable("grading_audit"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Action).HasMaxLength(32).IsRequired();
+            entity.HasOne<GradingFormula>().WithMany().HasForeignKey(x => new { x.TenantId, x.Version });
+        });
+        modelBuilder.Entity<GradeResult>(entity =>
+        {
+            entity.ToTable("grade_results"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Attendance).HasPrecision(5, 2);
+            entity.Property(x => x.Midterm).HasPrecision(5, 2);
+            entity.Property(x => x.Final).HasPrecision(5, 2);
+            entity.Property(x => x.Total).HasPrecision(5, 2);
+            entity.HasOne<Student>().WithMany().HasForeignKey(x => new { x.TenantId, x.StudentId });
+            entity.HasOne<GradingFormula>().WithMany().HasForeignKey(x => new { x.TenantId, x.FormulaVersion });
         });
     }
 }

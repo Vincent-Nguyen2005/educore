@@ -1,0 +1,17 @@
+{
+  "run": "f7f4daff927a",
+  "count": 8000,
+  "seconds": 5,
+  "elapsedSeconds": 86.46,
+  "acknowledged": 8000,
+  "errors": 0,
+  "statusCodes": {
+    "202": 8000
+  },
+  "p95Ms": 3095.54,
+  "p99Ms": 3586.82,
+  "throughputPerSecond": 92.53,
+  "processed": 8000,
+  "drainSeconds": 203.63,
+  "lost": 0
+}

@@ -19,12 +19,16 @@ services:
       retries: 20
     restart: unless-stopped
   net-api:
+    image: educore-net-api:local
     build:
       context: .
       dockerfile: src/EduCore.Api/Dockerfile.local
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+      DisablePublisher: "true"
+      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=40
+      RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
+      Redis__Endpoint: net-redis:6379
       Jwt__Key: ${JWT_KEY:?set JWT_KEY}
       Jwt__Issuer: EduCore.Local
       Jwt__Audience: EduCore.Frontend
@@ -36,6 +40,65 @@ services:
       - "8082:8080"
     depends_on:
       net-db:
+        condition: service_healthy
+      net-rabbit:
+        condition: service_healthy
+    restart: unless-stopped
+  net-rabbit:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+    volumes:
+      - net_rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 20
+    restart: unless-stopped
+  net-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - net_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+  net-worker:
+    image: educore-net-api:local
+    environment:
+      WorkerOnly: "true"
+      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=20
+      RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
+      Jwt__Key: ${JWT_KEY:?set JWT_KEY}
+      Jwt__Issuer: EduCore.Local
+      Jwt__Audience: EduCore.Frontend
+      Tenants__a__Id: 11111111-1111-4111-8111-111111111111
+      Tenants__b__Id: 22222222-2222-4222-8222-222222222222
+    depends_on:
+      net-db:
+        condition: service_healthy
+      net-rabbit:
+        condition: service_healthy
+      net-api:
+        condition: service_started
+    restart: unless-stopped
+  net-publisher:
+    image: educore-net-api:local
+    environment:
+      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=20
+      RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
+      Jwt__Key: ${JWT_KEY:?set JWT_KEY}
+      Jwt__Issuer: EduCore.Local
+      Jwt__Audience: EduCore.Frontend
+      Tenants__a__Id: 11111111-1111-4111-8111-111111111111
+      Tenants__b__Id: 22222222-2222-4222-8222-222222222222
+    depends_on:
+      net-db:
+        condition: service_healthy
+      net-rabbit:
         condition: service_healthy
     restart: unless-stopped
   net-web:
@@ -49,3 +112,5 @@ services:
     restart: unless-stopped
 volumes:
   net_pgdata:
+  net_rabbitdata:
+  net_redisdata:

@@ -1,0 +1,161 @@
+using Npgsql;
+
+const string tenantA = "11111111-1111-4111-8111-111111111111";
+const string tenantB = "22222222-2222-4222-8222-222222222222";
+var password = Environment.GetEnvironmentVariable("EDUCORE_RLS_TEST_PASSWORD")
+    ?? throw new InvalidOperationException("EDUCORE_RLS_TEST_PASSWORD is required");
+var builder = new NpgsqlConnectionStringBuilder
+{
+    Host = "127.0.0.1", Port = 5434, Database = "educore_net", Username = "educore_app",
+    Password = password, MaxPoolSize = 2, MinPoolSize = 0
+};
+await using var source = NpgsqlDataSource.Create(builder.ConnectionString);
+var marker = $"rls-{Guid.NewGuid():N}";
+var aId = Guid.NewGuid();
+var bId = Guid.NewGuid();
+var passed = new List<string>();
+
+async Task<T> InTenant<T>(string tenantId, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> action, bool commit = false)
+{
+    await using var connection = await source.OpenConnectionAsync();
+    await using var tx = await connection.BeginTransactionAsync();
+    await using (var set = new NpgsqlCommand("SELECT set_config('app.tenant_id', @tenant, true)", connection, tx))
+    {
+        set.Parameters.AddWithValue("tenant", tenantId);
+        await set.ExecuteNonQueryAsync();
+    }
+    var result = await action(connection, tx);
+    if (commit) await tx.CommitAsync();
+    else await tx.RollbackAsync();
+    return result;
+}
+
+async Task<long> Scalar(NpgsqlConnection connection, NpgsqlTransaction? tx, string sql)
+{
+    await using var cmd = new NpgsqlCommand(sql, connection, tx);
+    return Convert.ToInt64(await cmd.ExecuteScalarAsync());
+}
+
+void Check(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+    passed.Add(message);
+}
+
+async Task<bool> Rejected(string tenantId, string sql)
+{
+    try
+    {
+        await InTenant(tenantId, async (c, tx) =>
+        {
+            await using var cmd = new NpgsqlCommand(sql, c, tx);
+            await cmd.ExecuteNonQueryAsync();
+            return true;
+        });
+        return false;
+    }
+    catch (PostgresException ex) when (ex.SqlState is "42501" or "23514") { return true; }
+}
+
+try
+{
+    await using (var c = await source.OpenConnectionAsync())
+    {
+        await using var role = new NpgsqlCommand("SELECT current_user = 'educore_app' AND NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user", c);
+        Check(await role.ExecuteScalarAsync() is true, "unprivileged application role");
+        await using var protectedTables = new NpgsqlCommand("""
+            SELECT count(*) FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname IN ('app_users','students','courses','lecturers','semesters',
+              'exams','questions','exam_attempts','exam_submissions','submission_receipts','submission_outbox',
+              'grading_formulas','grading_audit','grade_results')
+              AND c.relrowsecurity AND c.relforcerowsecurity
+              AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
+              AND (SELECT count(DISTINCT p.polcmd) FROM pg_policy p WHERE p.polrelid = c.oid
+                   AND p.polcmd IN ('r','a','w','d')) = 4
+            """, c);
+        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == 14, "all fourteen tables FORCE RLS with four operation policies and different owner");
+        try
+        {
+            await using var forbiddenCatalogWrite = new NpgsqlCommand("INSERT INTO public.tenant_registry (\"Id\",\"Slug\",\"State\") VALUES (gen_random_uuid(),'forbidden-test','Active')", c);
+            await forbiddenCatalogWrite.ExecuteNonQueryAsync();
+            throw new Exception("Application role can modify tenant registry");
+        }
+        catch (PostgresException ex) when (ex.SqlState == "42501") { passed.Add("application role cannot provision tenants"); }
+        await using var tenantFks = new NpgsqlCommand("""
+            SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace
+              AND conname IN ('app_users_student_fk', 'questions_TenantId_ExamId_fkey',
+                'exam_attempts_TenantId_ExamId_fkey', 'exam_attempts_TenantId_StudentId_fkey',
+                'exam_submissions_TenantId_AttemptId_fkey', 'exam_submissions_TenantId_StudentId_fkey',
+                'submission_receipts_TenantId_SubmissionId_fkey', 'submission_outbox_TenantId_ReceiptId_fkey')
+            """, c);
+        Check(Convert.ToInt32(await tenantFks.ExecuteScalarAsync()) == 8, "all exam relations use tenant-scoped foreign keys");
+        await using var missing = new NpgsqlCommand("SELECT count(*) FROM public.students", c);
+        Check(Convert.ToInt64(await missing.ExecuteScalarAsync()) == 0, "missing context hides rows");
+    }
+
+    foreach (var (tenant, id, suffix) in new[] { (tenantA, aId, "A"), (tenantB, bId, "B") })
+        await InTenant(tenant, async (c, tx) =>
+        {
+            await using var insert = new NpgsqlCommand("INSERT INTO public.students (\"TenantId\", \"Id\", \"StudentNumber\", \"FullName\") VALUES (@tenant, @id, @number, @name)", c, tx);
+            insert.Parameters.AddWithValue("tenant", Guid.Parse(tenant));
+            insert.Parameters.AddWithValue("id", id);
+            insert.Parameters.AddWithValue("number", marker + suffix);
+            insert.Parameters.AddWithValue("name", marker + suffix);
+            await insert.ExecuteNonQueryAsync();
+            return true;
+        }, commit: true);
+
+    var pidA = await InTenant(tenantA, async (c, tx) =>
+    {
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.grading_formulas WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "grading formulas cannot be read across tenants");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.students WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "raw SELECT cannot see B");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.students") >= 1, "raw SELECT sees A");
+        Check(await Scalar(c, tx, "UPDATE public.students SET \"FullName\" = 'temporary' RETURNING 1") >= 1, "UPDATE own row without WHERE");
+        Check(await Scalar(c, tx, $"""
+            WITH exam AS (
+              INSERT INTO public.exams ("TenantId", "Id", "Title", "OpensAt", "ClosesAt")
+              VALUES ('{tenantA}', gen_random_uuid(), 'RLS test', now(), now() + interval '1 hour')
+              RETURNING "TenantId", "Id"
+            )
+            INSERT INTO public.questions ("TenantId", "Id", "ExamId", "Prompt")
+            SELECT "TenantId", gen_random_uuid(), "Id", 'RLS test' FROM exam RETURNING 1
+            """) == 1, "test question inserted under A context");
+        Check(await Scalar(c, tx, "DELETE FROM public.questions RETURNING 1") >= 1, "DELETE questions without WHERE only reaches A");
+        return await Scalar(c, tx, "SELECT pg_backend_pid()");
+    });
+    var pidB = await InTenant(tenantB, async (c, tx) =>
+    {
+        Check(await Scalar(c, tx, $"SELECT count(*) FROM public.students WHERE \"Id\" = '{bId}'") == 1, "B survives A UPDATE/DELETE rollback");
+        Check(await Scalar(c, tx, $"SELECT count(*) FROM public.students WHERE \"Id\" = '{aId}'") == 0, "B cannot see A");
+        return await Scalar(c, tx, "SELECT pg_backend_pid()");
+    });
+    Check(pidA == pidB, "same physical connection reused A then B");
+    await using (var c = await source.OpenConnectionAsync())
+    {
+        Check(await Scalar(c, null, "SELECT count(*) FROM public.students") == 0, "pooled connection clears tenant context");
+    }
+    Check(await Rejected(tenantA, $"INSERT INTO public.students (\"TenantId\", \"Id\", \"StudentNumber\", \"FullName\") VALUES ('{tenantB}', gen_random_uuid(), '{marker}X', 'X')"), "cross-tenant INSERT rejected");
+    Check(await Rejected(tenantA, $"UPDATE public.students SET \"TenantId\" = '{tenantB}' WHERE \"Id\" = '{aId}'"), "cross-tenant UPDATE rejected");
+    await InTenant("not-a-uuid", async (c, tx) =>
+    {
+        try { await Scalar(c, tx, "SELECT count(*) FROM public.students"); throw new Exception("Invalid context unexpectedly succeeded"); }
+        catch (PostgresException ex) when (ex.SqlState == "22P02") { passed.Add("invalid tenant context rejected"); }
+        return true;
+    });
+    var concurrent = await Task.WhenAll(new[] { tenantA, tenantB }.Select(t => InTenant(t, async (c, tx) =>
+        await Scalar(c, tx, $"SELECT count(*) FROM public.students WHERE \"StudentNumber\" = '{marker}{(t == tenantA ? "B" : "A")}'"))));
+    Check(concurrent.All(count => count == 0), "concurrent A/B transactions isolated");
+    Console.WriteLine($"PASS: {passed.Count} RLS assertions; physical backend PID {pidA} reused");
+}
+finally
+{
+    foreach (var (tenant, id) in new[] { (tenantA, aId), (tenantB, bId) })
+        await InTenant(tenant, async (c, tx) =>
+        {
+            await using var delete = new NpgsqlCommand("DELETE FROM public.students WHERE \"Id\" = @id", c, tx);
+            delete.Parameters.AddWithValue("id", id);
+            await delete.ExecuteNonQueryAsync();
+            return true;
+        }, commit: true);
+}

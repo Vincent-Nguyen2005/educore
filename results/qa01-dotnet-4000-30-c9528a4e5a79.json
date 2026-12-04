@@ -1,0 +1,23 @@
+{
+  "run": "c9528a4e5a79",
+  "count": 4000,
+  "seconds": 30,
+  "maxConcurrent": 200,
+  "elapsedSeconds": 65.28,
+  "acknowledged": 4000,
+  "errors": 0,
+  "statusCodes": {
+    "202": 4000
+  },
+  "requestsStartedWithinSchedule": 1766,
+  "acknowledgedWithinSchedule": 1566,
+  "p95Ms": 4064.17,
+  "p99Ms": 4586.79,
+  "throughputPerSecond": 61.27,
+  "processed": 4000,
+  "persisted": 4000,
+  "duplicates": 0,
+  "drainSeconds": 44.1,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0
+}

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 
 namespace EduCore.Infrastructure;
 
@@ -6,7 +7,8 @@ public sealed record TenantDefinition(Guid Id, string Slug);
 
 public sealed class TenantCatalog
 {
-    private readonly Dictionary<string, TenantDefinition> _tenants;
+    private IReadOnlyDictionary<string, TenantDefinition> _tenants;
+    private readonly string? _connectionString;
 
     public TenantCatalog(IConfiguration configuration)
     {
@@ -16,8 +18,31 @@ public sealed class TenantCatalog
                 section.Key))
             .Where(tenant => tenant.Id != Guid.Empty)
             .ToDictionary(tenant => tenant.Slug, StringComparer.OrdinalIgnoreCase);
+        var configured = configuration.GetConnectionString("EduCore");
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            var builder = new NpgsqlConnectionStringBuilder(configured) { MaxPoolSize = 5 };
+            _connectionString = builder.ConnectionString;
+        }
     }
 
     public TenantDefinition? Find(string slug) => _tenants.GetValueOrDefault(slug);
-    public IReadOnlyCollection<string> Slugs => _tenants.Keys;
+    public TenantDefinition? Find(Guid id) => _tenants.Values.FirstOrDefault(x => x.Id == id);
+    public IReadOnlyCollection<string> Slugs => _tenants.Keys.ToArray();
+
+    public async Task RefreshAsync(CancellationToken ct)
+    {
+        if (_connectionString is null) return;
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand("SELECT \"Id\", \"Slug\" FROM public.tenant_registry WHERE \"State\" = 'Active'", connection);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var next = new Dictionary<string, TenantDefinition>(StringComparer.OrdinalIgnoreCase);
+        while (await reader.ReadAsync(ct))
+        {
+            var tenant = new TenantDefinition(reader.GetGuid(0), reader.GetString(1));
+            next.Add(tenant.Slug, tenant);
+        }
+        _tenants = next;
+    }
 }

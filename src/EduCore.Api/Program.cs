@@ -5,6 +5,8 @@ using EduCore.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
@@ -19,6 +21,7 @@ builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<TenantCatalog>();
+builder.Services.AddHostedService<TenantCatalogRefresher>();
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<TenantDbSession>();
 builder.Services.AddSingleton<TokenService>();
@@ -38,11 +41,32 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         ClockSkew = TimeSpan.FromSeconds(30)
     });
 builder.Services.AddAuthorization();
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddPolicy("submissions", context => RateLimitPartition.GetTokenBucketLimiter(
+        context.RequestServices.GetRequiredService<TenantContext>().TenantId.ToString(),
+        _ => new TokenBucketRateLimiterOptions
+        {
+            TokenLimit = 400, TokensPerPeriod = 200, ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+            AutoReplenishment = true, QueueLimit = 0
+        }));
+    options.OnRejected = (rejected, _) =>
+    {
+        rejected.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        rejected.HttpContext.Response.Headers.RetryAfter = "1";
+        return ValueTask.CompletedTask;
+    };
+});
+builder.Services.AddSingleton<RedisExamCache>();
+if (builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService<SubmissionWorker>();
+else if (!builder.Configuration.GetValue<bool>("DisablePublisher") && !string.IsNullOrWhiteSpace(builder.Configuration["RabbitMq:Uri"]))
+    builder.Services.AddHostedService<OutboxPublisher>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseMiddleware<TenantResolutionMiddleware>();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapHealthChecks("/health/live");
 app.MapGet("/health/ready", async (EduCoreDbContext db, CancellationToken ct) =>
@@ -50,14 +74,16 @@ app.MapGet("/health/ready", async (EduCoreDbContext db, CancellationToken ct) =>
 app.MapOpenApi();
 app.MapGet("/api/version", () => Results.Ok(new { name = "EduCore.Api", version = "0.2.0" }));
 app.MapAcademicEndpoints();
+app.MapExamEndpoints();
+app.MapGradingEndpoints();
 
-app.MapPost("/api/auth/login", async (LoginRequest request, TenantDbSession session, TokenService tokens, CancellationToken ct) =>
+app.MapPost("/api/auth/login", async (LoginRequest request, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password)) return Results.BadRequest();
     var user = await session.RunAsync(db => db.Users.AsNoTracking()
         .SingleOrDefaultAsync(x => x.Email == request.Email.ToLowerInvariant() && x.Active, ct), ct);
     if (user is null || !PasswordService.Verify(request.Password, user.PasswordHash)) return Results.Unauthorized();
-    return Results.Ok(new { access_token = tokens.Create(user), expires_in = 1800, role = user.Role });
+    return Results.Ok(new { access_token = tokens.Create(user), expires_in = 1800, role = user.Role, tenantId = tenant.TenantId, studentId = user.StudentId });
 });
 
 var students = app.MapGroup("/api/students").RequireAuthorization(policy => policy.RequireRole("TenantAdmin", "Registrar"));

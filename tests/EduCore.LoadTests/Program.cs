@@ -1,0 +1,196 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using EduCore.Api;
+using EduCore.Domain;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+
+if ((args.Length != 2 && args.Length != 3) || !int.TryParse(args[0], out var count) || !int.TryParse(args[1], out var seconds)
+    || count < 1 || count > 8000 || seconds < 1 || seconds > 120)
+    throw new ArgumentException("Usage: EduCore.LoadTests <count 1..8000> <duration seconds 1..120> [tenant a|b]");
+var tenantSlug = args.Length == 3 ? args[2] : "a";
+if (tenantSlug is not ("a" or "b")) throw new ArgumentException("Tenant must be a or b");
+var dbPassword = Environment.GetEnvironmentVariable("EDUCORE_LOAD_DB_PASSWORD")
+    ?? throw new InvalidOperationException("EDUCORE_LOAD_DB_PASSWORD is required");
+var jwtKey = Environment.GetEnvironmentVariable("EDUCORE_LOAD_JWT_KEY")
+    ?? throw new InvalidOperationException("EDUCORE_LOAD_JWT_KEY is required");
+var dbBuilder = new NpgsqlConnectionStringBuilder
+{
+    Host = "127.0.0.1", Port = 5434, Database = "educore_net", Username = "postgres", Password = dbPassword
+};
+await using var db = new NpgsqlConnection(dbBuilder.ConnectionString);
+await db.OpenAsync();
+var tenantText = tenantSlug == "a" ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222";
+var tenantId = Guid.Parse(tenantText);
+var examId = Guid.NewGuid();
+var questionId = Guid.NewGuid();
+var run = Guid.NewGuid().ToString("N")[..12];
+var prefix = $"load-{run}-";
+var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+{
+    ["Jwt:Key"] = jwtKey, ["Jwt:Issuer"] = "EduCore.Local", ["Jwt:Audience"] = "EduCore.Frontend"
+}).Build();
+var tokens = new TokenService(config);
+var safeToClean = true;
+
+async Task Execute(string sql, params (string Name, object Value)[] values)
+{
+    await using var cmd = new NpgsqlCommand(sql, db);
+    foreach (var (name, value) in values) cmd.Parameters.AddWithValue(name, value);
+    await cmd.ExecuteNonQueryAsync();
+}
+
+try
+{
+    await Execute("INSERT INTO public.exams (\"TenantId\",\"Id\",\"Title\",\"OpensAt\",\"ClosesAt\") VALUES (@t,@e,@title,now()-interval '1 minute',now()+interval '30 minutes')",
+        ("t", tenantId), ("e", examId), ("title", $"Load {run}"));
+    await Execute("INSERT INTO public.questions (\"TenantId\",\"Id\",\"ExamId\",\"Prompt\") VALUES (@t,@q,@e,'Load question')",
+        ("t", tenantId), ("q", questionId), ("e", examId));
+    await Execute("INSERT INTO public.students (\"TenantId\",\"Id\",\"StudentNumber\",\"FullName\") SELECT @t,gen_random_uuid(),@p || n,'Load Student' FROM generate_series(1,@n) n",
+        ("t", tenantId), ("p", prefix), ("n", count));
+    await Execute("INSERT INTO public.exam_attempts (\"TenantId\",\"Id\",\"ExamId\",\"StudentId\",\"Status\") SELECT @t,gen_random_uuid(),@e,\"Id\",'Open' FROM public.students WHERE \"TenantId\"=@t AND \"StudentNumber\" LIKE @p",
+        ("t", tenantId), ("e", examId), ("p", prefix + "%"));
+    await Execute("INSERT INTO public.app_users (\"TenantId\",\"Id\",\"Email\",\"PasswordHash\",\"Role\",\"Active\",\"StudentId\") SELECT @t,gen_random_uuid(),'load-' || \"Id\" || '@example.test','load-test-disabled','Student',true,\"Id\" FROM public.students WHERE \"TenantId\"=@t AND \"StudentNumber\" LIKE @p",
+        ("t", tenantId), ("p", prefix + "%"));
+
+    var targets = new List<(Guid Attempt, string Token)>();
+    await using (var cmd = new NpgsqlCommand("SELECT a.\"Id\",a.\"StudentId\",u.\"Id\" FROM public.exam_attempts a JOIN public.app_users u ON (a.\"TenantId\",a.\"StudentId\")=(u.\"TenantId\",u.\"StudentId\") WHERE a.\"TenantId\"=@t AND a.\"ExamId\"=@e", db))
+    {
+        cmd.Parameters.AddWithValue("t", tenantId);
+        cmd.Parameters.AddWithValue("e", examId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var studentId = reader.GetGuid(1);
+            var user = new AppUser { TenantId = tenantId, Id = reader.GetGuid(2), StudentId = studentId,
+                Email = $"load-{studentId}@example.test", PasswordHash = "load-test-disabled", Role = "Student" };
+            targets.Add((reader.GetGuid(0), tokens.Create(user)));
+        }
+    }
+    if (targets.Count != count) throw new Exception($"Seeded {targets.Count} attempts, expected {count}");
+    var maxConcurrent = seconds <= 5 ? 2000 : 200;
+    using var client = new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = maxConcurrent, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
+    { BaseAddress = new Uri("http://127.0.0.1:8082"), Timeout = TimeSpan.FromSeconds(30) };
+    var json = JsonSerializer.Serialize(new Dictionary<string, string> { [questionId.ToString()] = "4" });
+    var latency = new double[count];
+    var codes = new int[count];
+    var receiptIds = new Guid[count];
+    var sentAt = new double[count];
+    var completedAt = new double[count];
+    using var limit = new SemaphoreSlim(maxConcurrent);
+    safeToClean = false;
+    var watch = Stopwatch.StartNew();
+    var tasks = targets.Select(async (target, index) =>
+    {
+        var due = TimeSpan.FromTicks((long)(TimeSpan.TicksPerSecond * (double)seconds * index / count));
+        var delay = due - watch.Elapsed;
+        if (delay > TimeSpan.Zero) await Task.Delay(delay);
+        await limit.WaitAsync();
+        try
+        {
+            sentAt[index] = watch.Elapsed.TotalSeconds;
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/exam-attempts/{target.Attempt}/submit");
+            request.Headers.Add("X-Tenant-Slug", tenantSlug);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Token);
+            request.Content = new StringContent($"{{\"idempotencyKey\":\"{Guid.NewGuid()}\",\"answers\":{json}}}", Encoding.UTF8, "application/json");
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                using var response = await client.SendAsync(request);
+                codes[index] = (int)response.StatusCode;
+                latency[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                completedAt[index] = watch.Elapsed.TotalSeconds;
+                if (codes[index] == 202)
+                {
+                    using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    receiptIds[index] = payload.RootElement.GetProperty("id").GetGuid();
+                }
+            }
+            catch (TaskCanceledException) { codes[index] = -1; }
+            catch (HttpRequestException) { codes[index] = 0; }
+            if (completedAt[index] == 0)
+            {
+                latency[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                completedAt[index] = watch.Elapsed.TotalSeconds;
+            }
+        }
+        finally { limit.Release(); }
+    }).ToArray();
+    await Task.WhenAll(tasks);
+    var elapsed = watch.Elapsed.TotalSeconds;
+    var ack = codes.Count(x => x == (int)HttpStatusCode.Accepted);
+    var errors = codes.Length - ack;
+    var acceptedLatencies = latency.Where((_, i) => codes[i] == 202).OrderBy(x => x).ToArray();
+    var processed = 0L;
+    var drainWatch = Stopwatch.StartNew();
+    while (drainWatch.Elapsed < TimeSpan.FromMinutes(5))
+    {
+        await using var cmd = new NpgsqlCommand("SELECT count(*) FROM public.submission_receipts r JOIN public.exam_submissions s ON (r.\"TenantId\",r.\"SubmissionId\")=(s.\"TenantId\",s.\"Id\") WHERE s.\"TenantId\"=@t AND s.\"AttemptId\" IN (SELECT \"Id\" FROM public.exam_attempts WHERE \"TenantId\"=@t AND \"ExamId\"=@e) AND r.\"Status\"='Processed'", db);
+        cmd.Parameters.AddWithValue("t", tenantId); cmd.Parameters.AddWithValue("e", examId);
+        processed = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        if (processed >= ack) break;
+        await Task.Delay(1000);
+    }
+    long persisted;
+    long distinctAttempts;
+    await using (var cmd = new NpgsqlCommand("SELECT count(*), count(DISTINCT \"AttemptId\") FROM public.exam_submissions WHERE \"TenantId\"=@t AND \"AttemptId\" IN (SELECT \"Id\" FROM public.exam_attempts WHERE \"TenantId\"=@t AND \"ExamId\"=@e)", db))
+    {
+        cmd.Parameters.AddWithValue("t", tenantId); cmd.Parameters.AddWithValue("e", examId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        persisted = reader.GetInt64(0); distinctAttempts = reader.GetInt64(1);
+    }
+    var storedReceipts = new HashSet<Guid>();
+    await using (var cmd = new NpgsqlCommand("SELECT r.\"Id\" FROM public.submission_receipts r JOIN public.exam_submissions s ON (r.\"TenantId\",r.\"SubmissionId\")=(s.\"TenantId\",s.\"Id\") JOIN public.exam_attempts a ON (s.\"TenantId\",s.\"AttemptId\")=(a.\"TenantId\",a.\"Id\") WHERE a.\"TenantId\"=@t AND a.\"ExamId\"=@e", db))
+    {
+        cmd.Parameters.AddWithValue("t", tenantId); cmd.Parameters.AddWithValue("e", examId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) storedReceipts.Add(reader.GetGuid(0));
+    }
+    var acknowledgedReceipts = receiptIds.Where(x => x != Guid.Empty).ToHashSet();
+    var missingAcknowledgedIds = acknowledgedReceipts.Except(storedReceipts).Count();
+    var persistedWithoutClientAck = storedReceipts.Except(acknowledgedReceipts).Count();
+    safeToClean = processed >= ack && persisted == ack && acknowledgedReceipts.Count == ack && missingAcknowledgedIds == 0 && persistedWithoutClientAck == 0;
+    var result = new
+    {
+        run, tenant = tenantSlug, count, seconds, maxConcurrent, elapsedSeconds = Math.Round(elapsed, 2), acknowledged = ack, errors,
+        generated = sentAt.Count(x => x > 0), timeouts = codes.Count(x => x == -1),
+        droppedFromArrivalWindow = sentAt.Count(x => x > seconds),
+        lastAcknowledgedAtSeconds = Math.Round(completedAt.Where((_, i) => codes[i] == 202).DefaultIfEmpty(0).Max(), 2),
+        statusCodes = codes.GroupBy(x => x).ToDictionary(g => g.Key.ToString(), g => g.Count()),
+        requestsStartedWithinSchedule = sentAt.Count(x => x <= seconds),
+        acknowledgedWithinSchedule = completedAt.Where((_, i) => codes[i] == 202).Count(x => x <= seconds),
+        requestsStartedWithin60Seconds = sentAt.Count(x => x <= 60),
+        acknowledgedWithin60Seconds = completedAt.Where((_, i) => codes[i] == 202).Count(x => x <= 60),
+        p50Ms = acceptedLatencies.Length == 0 ? (double?)null : Math.Round(acceptedLatencies[(int)Math.Ceiling(ack * .50) - 1], 2),
+        p95Ms = acceptedLatencies.Length == 0 ? (double?)null : Math.Round(acceptedLatencies[(int)Math.Ceiling(ack * .95) - 1], 2),
+        p99Ms = acceptedLatencies.Length == 0 ? (double?)null : Math.Round(acceptedLatencies[(int)Math.Ceiling(ack * .99) - 1], 2),
+        throughputPerSecond = Math.Round(ack / elapsed, 2), processed, persisted,
+        duplicates = persisted - distinctAttempts, drainSeconds = Math.Round(drainWatch.Elapsed.TotalSeconds, 2),
+        lostAcknowledged = missingAcknowledgedIds, persistedWithoutClientAck,
+        acknowledgedReceiptIdsMatched = acknowledgedReceipts.Count - missingAcknowledgedIds
+    };
+    var output = JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });
+    Console.WriteLine(output);
+    var resultsFolder = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "results");
+    Directory.CreateDirectory(resultsFolder);
+    await File.WriteAllTextAsync(Path.Combine(resultsFolder, $"qa01-dotnet-{count}-{seconds}-{run}.json"), output);
+}
+finally
+{
+    if (!safeToClean) Console.Error.WriteLine($"Load run {run} retains test rows for investigation because acknowledged submissions did not drain");
+    else
+    {
+    await Execute("DELETE FROM public.submission_outbox WHERE \"TenantId\"=@t AND \"ReceiptId\" IN (SELECT r.\"Id\" FROM public.submission_receipts r JOIN public.exam_submissions s ON (r.\"TenantId\",r.\"SubmissionId\")=(s.\"TenantId\",s.\"Id\") JOIN public.exam_attempts a ON (s.\"TenantId\",s.\"AttemptId\")=(a.\"TenantId\",a.\"Id\") WHERE a.\"ExamId\"=@e)", ("t", tenantId), ("e", examId));
+    await Execute("DELETE FROM public.submission_receipts WHERE \"TenantId\"=@t AND \"SubmissionId\" IN (SELECT s.\"Id\" FROM public.exam_submissions s JOIN public.exam_attempts a ON (s.\"TenantId\",s.\"AttemptId\")=(a.\"TenantId\",a.\"Id\") WHERE a.\"ExamId\"=@e)", ("t", tenantId), ("e", examId));
+    await Execute("DELETE FROM public.exam_submissions WHERE \"TenantId\"=@t AND \"AttemptId\" IN (SELECT \"Id\" FROM public.exam_attempts WHERE \"TenantId\"=@t AND \"ExamId\"=@e)", ("t", tenantId), ("e", examId));
+    await Execute("DELETE FROM public.exam_attempts WHERE \"TenantId\"=@t AND \"ExamId\"=@e", ("t", tenantId), ("e", examId));
+    await Execute("DELETE FROM public.app_users WHERE \"TenantId\"=@t AND \"StudentId\" IN (SELECT \"Id\" FROM public.students WHERE \"TenantId\"=@t AND \"StudentNumber\" LIKE @p)", ("t", tenantId), ("p", prefix + "%"));
+    await Execute("DELETE FROM public.students WHERE \"TenantId\"=@t AND \"StudentNumber\" LIKE @p", ("t", tenantId), ("p", prefix + "%"));
+    await Execute("DELETE FROM public.questions WHERE \"TenantId\"=@t AND \"ExamId\"=@e", ("t", tenantId), ("e", examId));
+    await Execute("DELETE FROM public.exams WHERE \"TenantId\"=@t AND \"Id\"=@e", ("t", tenantId), ("e", examId));
+    }
+}

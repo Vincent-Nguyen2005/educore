@@ -1,0 +1,17 @@
+{
+  "run": "a4e1a376c6dd",
+  "count": 1000,
+  "seconds": 15,
+  "elapsedSeconds": 15.08,
+  "acknowledged": 1000,
+  "errors": 0,
+  "statusCodes": {
+    "202": 1000
+  },
+  "p95Ms": 333.25,
+  "p99Ms": 418.01,
+  "throughputPerSecond": 66.31,
+  "processed": 1000,
+  "drainSeconds": 12.31,
+  "lost": 0
+}

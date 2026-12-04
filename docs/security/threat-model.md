@@ -24,3 +24,21 @@ Baseline dùng demo key và hai DB riêng; chưa có JWT, RBAC, RLS, Redis, Rabb
 ## Cập nhật kiểm chứng .NET — 02/12/2026
 
 T1: JWT thiếu/sai và tenant claim không khớp host/header đã bị từ chối (401/403) trong `tests/integration-dotnet.ps1`. Chưa kiểm thử clock expiry bằng token hết hạn tự tạo, revocation hay key rotation. T2: Body chứa `TenantId` khác được bỏ qua khi tạo sinh viên; vai trò chỉ TenantAdmin/Registrar được cấp API học vụ. Chưa có super admin/plugin permission. T3/T4: `database/tests/rls-dotnet.sql` PASS cho truy vấn thiếu WHERE, context thiếu, INSERT sai tenant, UPDATE/DELETE; `tests/integration-dotnet.ps1` PASS cho truy cập chéo qua HTTP. Bảng mới có FORCE RLS. Chưa có FK liên bảng hoặc kiểm thử connection pool dưới tải, nên T4 vẫn chưa đóng. T6/T7 và T8–T12 còn Pending cho stack .NET.
+
+## Kiểm chứng Phase 3 (04/12/2026)
+
+T3/T4: `tests/EduCore.RlsTests` đạt 15 xác nhận bằng `educore_app` trên PostgreSQL thật, gồm FORCE RLS cho năm bảng, SQL trực tiếp, context thiếu/sai, ghi chéo tenant, A/B đồng thời và tái sử dụng physical connection. Kiểm thử JWT và CRUD qua HTTP cũng đạt. Rủi ro vẫn mở đối với bảng mới, FK liên tenant, thu hồi membership và pool dưới tải.
+
+## Cập nhật Phase 3 Part 2 — 04/12/2026
+
+- T3/T4: RLS runner mới đạt 19 assertions trên 14 bảng tenant với bốn policy, role tối thiểu, FK ghép tenant, context thiếu/sai, truy vấn SQL bỏ tenant predicate và tái sử dụng physical connection. Thu hồi membership và pool dưới tải vẫn mở.
+- T6/T7: Redis key chứa tenant ID; worker tra tenant catalog và receipt trong PostgreSQL trước xử lý, có retry/DLQ. Chưa thử cache collision A/B hoặc message giả/replay độc lập.
+- T8: load 8K/60s mất 80,77s và p95 2,737s; burst 8K/5s thất bại. Per-tenant rate limiter đã thêm nhưng không quan sát được HTTP 429 trong burst, nên chưa coi mitigation đủ hiệu quả. Noisy neighbor vẫn Pending.
+- T10/T11: grade formula audit và receipt server timestamp hiện có; retry cùng idempotency key PASS. Burst có 12 commit không nhận được 202 ở client; tra trạng thái/retry theo cùng key là cần thiết. Chưa thử retry đồng thời hoặc crash đúng cửa sổ commit/ACK.
+- T9/T12: plugin .NET chưa có registry, manifest hay sandbox; cần giới hạn quyền truy cập trước khi nhận plugin bên ngoài. Chưa quét log toàn diện.
+
+## Phase 4 offline client boundary (04/12/2026)
+
+The Service Worker caches only generated HTML and hashed JS/CSS assets. Browser inspection found no `/api` cache entry after login, autosave, offline reload and submit. The authenticated tenant/student IDs scope the local draft and last-attempt pointer. A different student and a Tenant B student could not view Tenant A's draft through the UI; Tenant B's request for Tenant A's attempt returned 404. The server rejected a late submit with 409. These are local browser observations, not proof against XSS or physical access to the browser profile.
+
+Residual threat: exam questions and answers are stored as plain `localStorage` values so a script executing on the same origin or someone with device profile access can read them. Session tokens are held in `sessionStorage` during a student session. Before production, require a reviewed client storage policy, XSS defenses/CSP, shared-device logout policy, and a retention/deletion rule for drafts. Do not treat scoped keys as encryption or access control. The Service Worker itself does not cache these values.

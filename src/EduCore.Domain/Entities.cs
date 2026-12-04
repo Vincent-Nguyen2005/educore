@@ -46,4 +46,98 @@ public sealed class AppUser
     public required string PasswordHash { get; set; }
     public required string Role { get; set; }
     public bool Active { get; set; } = true;
+    public Guid? StudentId { get; set; }
+}
+
+public sealed class Exam
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public required string Title { get; set; }
+    public DateTimeOffset OpensAt { get; set; }
+    public DateTimeOffset ClosesAt { get; set; }
+}
+
+public sealed class Question
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ExamId { get; set; }
+    public required string Prompt { get; set; }
+}
+
+public sealed class ExamAttempt
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ExamId { get; set; }
+    public Guid StudentId { get; set; }
+    public string Status { get; set; } = "Open";
+    public string AnswersJson { get; set; } = "{}";
+    public long AnswerRevision { get; set; }
+    public DateTimeOffset? SavedAt { get; set; }
+}
+
+public sealed class ExamSubmission
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid AttemptId { get; set; }
+    public Guid StudentId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public required string AnswersJson { get; set; }
+    public string Status { get; set; } = "Pending";
+    public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class SubmissionReceipt
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid SubmissionId { get; set; }
+    public string Status { get; set; } = "Accepted";
+    public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class SubmissionOutbox
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ReceiptId { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class GradingFormula
+{
+    public Guid TenantId { get; set; }
+    public int Version { get; set; }
+    public decimal AttendanceWeight { get; set; }
+    public decimal MidtermWeight { get; set; }
+    public decimal FinalWeight { get; set; }
+    public bool Published { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class GradingAudit
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public int Version { get; set; }
+    public required string Action { get; set; }
+    public Guid ActorId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class GradeResult
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid StudentId { get; set; }
+    public int FormulaVersion { get; set; }
+    public decimal Attendance { get; set; }
+    public decimal Midterm { get; set; }
+    public decimal Final { get; set; }
+    public decimal Total { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

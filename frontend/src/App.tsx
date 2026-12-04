@@ -1,9 +1,11 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import AcademicCatalog from './AcademicCatalog'
+import StudentExam from './StudentExam'
 
 type Student = { id: string; studentNumber: string; fullName: string }
 type Course = { id: string; code: string; title: string }
-type Session = { token: string; tenant: string; role: string }
+type Session = { token: string; tenant: string; role: string; tenantId: string; studentId: string | null }
+type SavedStudentSession = { session: Session; email: string; expiresAt: number }
 type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters'
 
 async function api<T>(session: Session, path: string, init: RequestInit = {}): Promise<T> {
@@ -26,9 +28,19 @@ async function api<T>(session: Session, path: string, init: RequestInit = {}): P
 }
 
 function App() {
-  const [session, setSession] = useState<Session | null>(null)
+  useEffect(() => {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+  }, [])
+  const savedStudent = (() => {
+    try {
+      const value = sessionStorage.getItem('educore:student-session')
+      const parsed: SavedStudentSession | null = value ? JSON.parse(value) : null
+      return parsed && parsed.expiresAt > Date.now() && parsed.session.role === 'Student' && parsed.session.tenantId && parsed.session.studentId ? parsed : null
+    } catch { return null }
+  })()
+  const [session, setSession] = useState<Session | null>(() => savedStudent?.session ?? null)
   const [tenant, setTenant] = useState('a')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => savedStudent?.email ?? '')
   const [password, setPassword] = useState('')
   const [section, setSection] = useState<Section>('dashboard')
   const [students, setStudents] = useState<Student[]>([])
@@ -43,6 +55,21 @@ function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  useEffect(() => {
+    if (session?.role !== 'Student') return
+    const expire = () => {
+      try {
+        const raw = sessionStorage.getItem('educore:student-session')
+        const saved: SavedStudentSession | null = raw ? JSON.parse(raw) : null
+        if (saved?.session.token === session.token && saved.expiresAt > Date.now()) return
+      } catch { /* An invalid session must be discarded. */ }
+      sessionStorage.removeItem('educore:student-session')
+      setSession(null)
+    }
+    const timer = window.setInterval(expire, 15000)
+    return () => window.clearInterval(timer)
+  }, [session])
+
   const reload = useCallback(async (active: Session) => {
     const [studentData, courseData] = await Promise.all([
       api<Student[]>(active, '/students/'), api<Course[]>(active, '/courses/'),
@@ -52,7 +79,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!session) return
+    if (!session || session.role === 'Student') return
     let cancelled = false
     setBusy(true)
     reload(session).catch((e: Error) => { if (!cancelled) setError(e.message) })
@@ -70,10 +97,14 @@ function App() {
         body: JSON.stringify({ email, password }),
       })
       if (!response.ok) throw new Error(response.status === 401 ? 'Email hoặc mật khẩu không đúng.' : `Đăng nhập thất bại (HTTP ${response.status}).`)
-      const data: { access_token: string; role: string } = await response.json()
-      if (!['TenantAdmin', 'Registrar'].includes(data.role)) throw new Error('Vai trò này chưa được cấp quyền quản lý học vụ.')
+      const data: { access_token: string; role: string; expires_in: number; tenantId: string; studentId: string | null } = await response.json()
+      if (!['TenantAdmin', 'Registrar', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
       setPassword('')
-      setSession({ token: data.access_token, tenant, role: data.role })
+      if (data.role === 'Student' && !data.studentId) throw new Error('Tài khoản sinh viên chưa được liên kết hồ sơ.')
+      const active = { token: data.access_token, tenant, role: data.role, tenantId: data.tenantId, studentId: data.studentId }
+      if (data.role === 'Student') sessionStorage.setItem('educore:student-session', JSON.stringify({ session: active, email, expiresAt: Date.now() + data.expires_in * 1000 }))
+      else sessionStorage.removeItem('educore:student-session')
+      setSession(active)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
@@ -137,7 +168,7 @@ function App() {
       <p className="muted">Đăng nhập để quản lý dữ liệu của trường.</p>
       <form onSubmit={login}>
         <label>Trường
-          <select value={tenant} onChange={e => setTenant(e.target.value)}><option value="a">Tenant A</option><option value="b">Tenant B</option></select>
+          <input required value={tenant} onChange={e => setTenant(e.target.value.toLowerCase())} placeholder="Mã trường" />
         </label>
         <label>Email<input type="email" required autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></label>
         <label>Mật khẩu<input type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
@@ -146,6 +177,8 @@ function App() {
       </form>
     </section>
   </main>
+
+  if (session.role === 'Student') return <StudentExam session={session} email={email} onLogout={() => { sessionStorage.removeItem('educore:student-session'); setSession(null) }} />
 
   return <div className="app-shell">
     <aside className="sidebar">

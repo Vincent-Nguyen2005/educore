@@ -1,0 +1,17 @@
+{
+  "run": "1250c545870f",
+  "count": 4000,
+  "seconds": 30,
+  "elapsedSeconds": 40.14,
+  "acknowledged": 4000,
+  "errors": 0,
+  "statusCodes": {
+    "202": 4000
+  },
+  "p95Ms": 2570.58,
+  "p99Ms": 4058.09,
+  "throughputPerSecond": 99.65,
+  "processed": 4000,
+  "drainSeconds": 48.51,
+  "lost": 0
+}

@@ -1,6 +1,6 @@
 # Quality Attribute Scenarios cho kiến trúc đích
 
-**Ngày 28/11/2026.** Các ngưỡng là mục tiêu đề xuất của prompt, không phải kết quả đo. Baseline có [S1–S10](../05-qa-scenarios.md); QA-01..05 dưới đây bổ sung đầy đủ nguồn kích thích, môi trường, tactic và phép thử. Tất cả scenario kiến trúc đích đang **Pending**.
+**Ngày 28/11/2026; cập nhật kết quả 04/12/2026.** Các ngưỡng là mục tiêu, còn kết quả đo của hệ thống .NET nằm trong [báo cáo Phase 3 Part 2](../phase3-part2-report.md). Baseline có [S1–S10](../05-qa-scenarios.md). Không scenario nào được đánh dấu Done.
 
 **Cập nhật 02/12/2026:** QA-03 đã có bằng chứng RLS SQL và HTTP cross-tenant cho các bảng .NET hiện có, nhưng thử nghiệm connection pool luân phiên dưới tải và tiêu chí toàn hệ thống chưa xong; scenario vẫn Pending. Xem [báo cáo Phase 2](../phase2-implementation-report.md).
 
@@ -88,3 +88,29 @@ Baseline hiện đọc công thức version 1 và tính đúng 76/78; chưa có 
 | Phương pháp kiểm thử | Chạy onboarding từ môi trường sạch, bấm giờ; inject lỗi DNS/migration/seed/plugin; kiểm catalog, role, dữ liệu và trạng thái sau retry |
 
 Baseline hai tenant được tạo bằng init script lúc khởi tạo volume; chưa có onboarding runtime.
+
+## Bằng chứng Phase 3 (04/12/2026)
+
+QA-03: `tests/EduCore.RlsTests` đạt **19 xác nhận** trên PostgreSQL thật bằng `educore_app`: FORCE RLS và bốn policy trên **14 bảng**, FK ghép tenant, SQL bỏ điều kiện tenant, từ chối ghi chéo tenant, context thiếu/sai, hai transaction A/B đồng thời và tái sử dụng cùng physical connection không rò context. `tests/integration-dotnet.ps1` cũng đạt kiểm tra JWT mismatch và CRUD chéo tenant. QA-03 vẫn In Progress cho đến khi kiểm tra pool dưới tải và thu hồi membership. ADR-008 vẫn Proposed.
+
+| QA-03 acceptance criterion | Kết quả 04/12/2026 | Bằng chứng |
+|---|---|---|
+| App role không owner/superuser/BYPASSRLS; 14 bảng FORCE RLS | PASS trong local test | `tests/EduCore.RlsTests/Program.cs` |
+| SELECT raw SQL không tenant predicate; context thiếu/sai | PASS trong local test | `tests/EduCore.RlsTests/Program.cs` |
+| INSERT/UPDATE chéo tenant; UPDATE/DELETE thiếu tenant predicate | PASS trong local test; DELETE trên `questions` rollback để giữ FK | `tests/EduCore.RlsTests/Program.cs` |
+| Context A/B trên cùng physical connection và đồng thời | PASS trong local test | `tests/EduCore.RlsTests/Program.cs` |
+| JWT tenant mismatch, body spoof và CRUD chéo tenant | PASS trong local test | `tests/integration-dotnet.ps1` |
+| Membership revocation, pool dưới tải, bảng mới về sau | Chưa kiểm chứng | Pending |
+
+QA-01: receipt/outbox trong cùng transaction, RabbitMQ persistent quorum queue/publisher confirms, worker ack sau commit, Redis cache đề thi theo tenant. E2E bình thường, broker outage và worker outage PASS. Load thật 8.000/60s đạt 8.000 HTTP 202, xử lý đủ 8.000, 0 mất/trùng, drain 162,74s; thời gian gửi thực 80,77s và p95 2.737ms. **QA-01 Fail** vì vượt ngưỡng 60s và p95 2s. Burst 8.000/5s cũng không đạt; [raw results](../phase3-part2-report.md) ghi chi tiết.
+
+QA-02: autosave server và localStorage đã triển khai; API restart RTO 9,29s và phục hồi đáp án PASS. Browser offline, crash giữa commit/ACK chưa kiểm chứng. **In Progress**.
+
+QA-04: công thức A=8,2/B=8,3, validation, publish/rollback, audit, snapshot PASS; plugin lifecycle chưa triển khai. **In Progress**.
+
+QA-05: Tenant C tạo trong 18,68s không redeploy core, login/cách ly/idempotent rerun PASS; DNS, plugin default và fault injection chưa kiểm chứng. **In Progress**.
+
+## Phase 4 observed status (04/12/2026)
+
+The [Phase 4 report](../phase4-report.md) records browser QA-02 offline reload, reconnect, submit and PostgreSQL reconciliation, plus a 409 server deadline and A/B browser isolation. The implemented client uses `localStorage`, not IndexedDB as the target scenario text anticipated. Browser process close/reopen and commit/ACK crash remain untested, so QA-02 is In Progress. QA-01's three 8K/55s runs meet normal-load timing but the 8K/5s spike fails; QA-01 remains Fail/In Progress. QA-03/04/05 retain their prior In Progress status.
+The same report records a noisy-neighbor benchmark: Tenant A p95 increased from 109.30 ms alone to 11,657.43 ms while Tenant B scheduled 2,000 submissions in 10 seconds. Receipt integrity passed but latency isolation failed; mitigation and a matched rerun remain open.
