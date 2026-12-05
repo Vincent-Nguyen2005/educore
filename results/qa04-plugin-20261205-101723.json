@@ -1,0 +1,13 @@
+{
+    "plugin":  "notification",
+    "uninstalled":  true,
+    "enabled":  true,
+    "disabledReceipt":  "02b681b0-4e0c-458a-b2a1-1a2241058b06",
+    "disabled":  true,
+    "deliveredReceipt":  "a0565fff-a864-49af-a274-b973938578b6",
+    "coreContainerUnchanged":  true,
+    "duplicateDeliveries":  0,
+    "tenantBReceipt":  "d4a0c820-807d-46a7-a487-c2246703d3d6",
+    "tenantA":  "11111111-1111-4111-8111-111111111111",
+    "installed":  true
+}
