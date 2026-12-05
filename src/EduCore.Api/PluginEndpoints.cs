@@ -58,7 +58,10 @@ public static class PluginEndpoints
             }
             db.PluginAudit.Add(new PluginAudit { TenantId = tenant.TenantId, Id = Guid.NewGuid(),
                 PluginId = id, Action = action, ActorId = actor });
+            var entry = AdminAudit.Add(db, tenant.TenantId, actor, $"plugin.{action.ToLowerInvariant()}", $"plugin:{id}",
+                new { pluginId = id, catalog.Version, state = installed.State });
             await db.SaveChangesAsync(ct);
+            AdminAudit.Expose(http, entry);
             return (Code: 200, State: installed.State);
         }, ct);
         return outcome.Code switch

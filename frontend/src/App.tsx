@@ -2,31 +2,22 @@ import { FormEvent, useCallback, useEffect, useState } from 'react'
 import AcademicCatalog from './AcademicCatalog'
 import StudentExam from './StudentExam'
 import LiveDashboard from './LiveDashboard'
+import AdminHeader from './AdminHeader'
+import AuditLog from './AuditLog'
+import { GradingPanel, IsolationCheck, PluginPanel } from './AdminTools'
+import { apiJson, TOAST_EVENT, UNAUTHORIZED_EVENT } from './http'
 
 type Student = { id: string; studentNumber: string; fullName: string }
 type Course = { id: string; code: string; title: string }
 type Session = { token: string; tenant: string; role: string; tenantId: string; studentId: string | null }
 type SavedStudentSession = { session: Session; email: string; expiresAt: number }
-type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters'
-
-async function api<T>(session: Session, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Tenant-Slug': session.tenant,
-      Authorization: `Bearer ${session.token}`,
-      ...init.headers,
-    },
-  })
-  if (!response.ok) {
-    if (response.status === 401) throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
-    if (response.status === 403) throw new Error('Bạn không có quyền truy cập dữ liệu của trường này.')
-    if (response.status === 409) throw new Error('Mã đã tồn tại trong trường này.')
-    throw new Error(`Yêu cầu thất bại (HTTP ${response.status}).`)
-  }
-  return response.status === 204 ? undefined as T : response.json() as Promise<T>
+type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters' | 'grading' | 'plugins' | 'audit'
+const sectionTitles: Record<Section, string> = {
+  dashboard: 'Tổng quan', students: 'Sinh viên', lecturers: 'Giảng viên', courses: 'Học phần', semesters: 'Học kỳ',
+  grading: 'Công thức điểm', plugins: 'Plugin', audit: 'Nhật ký thao tác',
 }
+
+const api = apiJson
 
 function App() {
   useEffect(() => {
@@ -55,6 +46,25 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([])
+
+  const logout = useCallback((reason = '') => {
+    sessionStorage.removeItem('educore:student-session')
+    setSession(null); setStudents([]); setCourses([]); setSection('dashboard'); setNotice('')
+    setError(reason)
+  }, [])
+
+  useEffect(() => {
+    const onUnauthorized = (event: Event) => logout((event as CustomEvent<string>).detail)
+    const onToast = (event: Event) => {
+      const id = Date.now() + Math.random()
+      setToasts(list => [...list.slice(-3), { id, text: (event as CustomEvent<string>).detail }])
+      window.setTimeout(() => setToasts(list => list.filter(x => x.id !== id)), 4000)
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    window.addEventListener(TOAST_EVENT, onToast)
+    return () => { window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized); window.removeEventListener(TOAST_EVENT, onToast) }
+  }, [logout])
 
   useEffect(() => {
     if (session?.role !== 'Student') return
@@ -179,24 +189,33 @@ function App() {
     </section>
   </main>
 
-  if (session.role === 'Student') return <StudentExam session={session} email={email} onLogout={() => { sessionStorage.removeItem('educore:student-session'); setSession(null) }} />
+  if (session.role === 'Student') return <StudentExam session={session} email={email} onLogout={() => logout()} />
+
+  const isAdmin = session.role === 'TenantAdmin'
+  const nav: Section[] = ['dashboard', 'students', 'lecturers', 'courses', 'semesters', 'grading', ...(isAdmin ? ['plugins', 'audit'] as Section[] : [])]
 
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark">E</span><span>EduCore</span></div>
       <p className="tenant-label">{session.tenant.toUpperCase()}</p>
       <nav aria-label="Điều hướng chính">
-        {([['dashboard', 'Tổng quan'], ['students', 'Sinh viên'], ['lecturers', 'Giảng viên'], ['courses', 'Học phần'], ['semesters', 'Học kỳ']] as const).map(([key, label]) =>
-          <button key={key} className={section === key ? 'nav active' : 'nav'} onClick={() => { setSection(key); setError(''); setNotice('') }}>{label}</button>)}
+        {nav.map(key =>
+          <button key={key} className={section === key ? 'nav active' : 'nav'} onClick={() => { setSection(key); setError(''); setNotice('') }}>{sectionTitles[key]}</button>)}
       </nav>
-      <div className="sidebar-footer"><span>{email}<small>{session.role}</small></span><button onClick={() => { setSession(null); setStudents([]); setCourses([]) }}>Đăng xuất</button></div>
+      <div className="sidebar-footer"><span>{email}<small>{session.role}</small></span><button onClick={() => logout()}>Đăng xuất</button></div>
     </aside>
     <main className="content">
-      <header><div><p className="eyebrow">{session.tenant.toUpperCase()} / QUẢN LÝ HỌC VỤ</p><h1>{({ dashboard: 'Tổng quan', students: 'Sinh viên', lecturers: 'Giảng viên', courses: 'Học phần', semesters: 'Học kỳ' } as Record<Section, string>)[section]}</h1></div><button className="secondary" disabled={busy} onClick={() => reload(session).catch((e: Error) => setError(e.message))}>Làm mới</button></header>
+      <AdminHeader session={session} onLogout={() => logout()} />
+      <div className="toasts" aria-live="polite">{toasts.map(t => <div key={t.id} className="toast" role="status">{t.text}</div>)}</div>
+      <header><div><p className="eyebrow">{session.tenant.toUpperCase()} / QUẢN LÝ HỌC VỤ</p><h1>{sectionTitles[section]}</h1></div><button className="secondary" disabled={busy} onClick={() => reload(session).catch((e: Error) => setError(e.message))}>Làm mới</button></header>
       {busy && <p className="message" role="status">Đang xử lý…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
-      {section === 'dashboard' && (session.role === 'TenantAdmin' ? <LiveDashboard session={session} /> : <div className="stats"><article><p>Sinh viên</p><strong>{students.length}</strong><span>Trong danh sách hiện tại</span></article><article><p>Học phần</p><strong>{courses.length}</strong><span>Trong danh sách hiện tại</span></article></div>)}
+      {section === 'dashboard' && isAdmin && <IsolationCheck session={session} />}
+      {section === 'grading' && <GradingPanel session={session} />}
+      {section === 'plugins' && isAdmin && <PluginPanel session={session} />}
+      {section === 'audit' && isAdmin && <AuditLog session={session} />}
+      {section === 'dashboard' && (isAdmin ? <LiveDashboard session={session} /> : <div className="stats"><article><p>Sinh viên</p><strong>{students.length}</strong><span>Trong danh sách hiện tại</span></article><article><p>Học phần</p><strong>{courses.length}</strong><span>Trong danh sách hiện tại</span></article></div>)}
       {section === 'students' && <div className="stack">
         <section className="panel"><h2>{editingStudent ? 'Sửa sinh viên' : 'Thêm sinh viên'}</h2><form className="inline-form" onSubmit={saveStudent}>
           <label>Mã sinh viên<input required maxLength={64} value={studentNumber} onChange={e => setStudentNumber(e.target.value)} /></label>

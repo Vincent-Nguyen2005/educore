@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { apiFetch } from './http'
 
 type Session = { token: string; tenant: string; tenantId: string }
 type Receipt = { id: string; status: string; receivedAt: string }
@@ -24,10 +25,7 @@ export default function LiveDashboard({ session }: { session: Session }) {
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true)
     try {
-      const response = await fetch('/api/admin/dashboard', {
-        headers: { 'X-Tenant-Slug': session.tenant, Authorization: `Bearer ${session.token}` },
-        cache: 'no-store', signal,
-      })
+      const response = await apiFetch(session, '/admin/dashboard', { signal })
       if (!response.ok) throw new Error(response.status === 401 ? 'Phiên đăng nhập đã hết hạn.' : `Không tải được dữ liệu (HTTP ${response.status}).`)
       const next: Snapshot = await response.json()
       if (next.tenantId !== session.tenantId) throw new Error('Dữ liệu không khớp trường đang đăng nhập.')
@@ -38,7 +36,7 @@ export default function LiveDashboard({ session }: { session: Session }) {
     } finally {
       if (!signal?.aborted) setRefreshing(false)
     }
-  }, [session.tenant, session.tenantId, session.token])
+  }, [session])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -53,10 +51,7 @@ export default function LiveDashboard({ session }: { session: Session }) {
     const controller = new AbortController()
     const poll = async () => {
       try {
-        const response = await fetch('/api/admin/load-demo', {
-          headers: { 'X-Tenant-Slug': session.tenant, Authorization: `Bearer ${session.token}` },
-          cache: 'no-store', signal: controller.signal,
-        })
+        const response = await apiFetch(session, '/admin/load-demo', { signal: controller.signal })
         if (!response.ok) throw new Error(`Không tải được số liệu thử tải (HTTP ${response.status}).`)
         const next: LoadDemo = await response.json()
         if (next.tenant && next.tenant !== session.tenant) throw new Error('Số liệu thử tải sai trường.')
@@ -67,7 +62,7 @@ export default function LiveDashboard({ session }: { session: Session }) {
     void poll()
     const timer = window.setInterval(() => { if (!document.hidden) void poll() }, 1000)
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [session.tenant, session.token])
+  }, [session])
 
   const cards = snapshot ? [
     ['Sinh viên', snapshot.students], ['Học phần', snapshot.courses],

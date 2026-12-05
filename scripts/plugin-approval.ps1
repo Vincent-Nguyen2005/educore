@@ -20,7 +20,7 @@ try {
         Approve  { 'UPDATE public.plugin_catalog SET "Approved"=true WHERE "Id"=''notification'' AND "Version"=''1.0.0'' AND "MinCoreVersion"<=1 RETURNING "Id";' }
         Revoke   { 'UPDATE public.plugin_catalog SET "Approved"=false WHERE "Id"=''notification'' RETURNING "Id";' }
     }
-    $result = $sql | docker exec -i neducore-net-db-1 psql -v ON_ERROR_STOP=1 -U postgres -d educore_net -tA
+    $result = $sql | docker compose --env-file .env.dotnet -f compose.dotnet.yaml exec -T net-db psql -v ON_ERROR_STOP=1 -U postgres -d educore_net -tA
     if ($LASTEXITCODE -ne 0) { throw 'Catalog operation failed' }
     if ($Action -ne 'Register' -and ($result | Select-Object -First 1) -ne 'notification') { throw 'Catalog entry not found' }
     "PLUGIN_CATALOG $Action notification"

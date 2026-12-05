@@ -27,7 +27,11 @@ public static class GradingEndpoints
                 db.GradingFormulas.Add(formula);
                 db.GradingAudit.Add(new GradingAudit { TenantId = tenant.TenantId, Id = Guid.NewGuid(), Version = version,
                     Action = "DraftCreated", ActorId = actor.Value });
+                var published = await db.GradingFormulas.AsNoTracking().Where(x => x.Published).Select(x => (int?)x.Version).SingleOrDefaultAsync(ct);
+                var entry = AdminAudit.Add(db, tenant.TenantId, actor.Value, "grading.formula.create", $"formula:v{version}",
+                    new { version, publishedVersion = published, weights = new { request.AttendanceWeight, request.MidtermWeight, request.FinalWeight } });
                 await db.SaveChangesAsync(ct);
+                AdminAudit.Expose(http, entry);
                 return formula;
             }, ct);
             return Results.Created($"/api/grading/formulas/{item.Version}", item);
@@ -43,11 +47,22 @@ public static class GradingEndpoints
                 var item = await db.GradingFormulas.SingleOrDefaultAsync(x => x.Version == version, ct);
                 if (item is null) return false;
                 if (item.Published) return true;
+                var previous = await db.GradingFormulas.AsNoTracking().Where(x => x.Published).SingleOrDefaultAsync(ct);
                 await db.GradingFormulas.Where(x => x.Published).ExecuteUpdateAsync(s => s.SetProperty(x => x.Published, false), ct);
                 item.Published = true;
                 db.GradingAudit.Add(new GradingAudit { TenantId = tenant.TenantId, Id = Guid.NewGuid(), Version = version,
                     Action = "Published", ActorId = actor.Value });
+                // Publishing an older immutable version is the rollback operation.
+                var rollback = previous is not null && version < previous.Version;
+                var entry = AdminAudit.Add(db, tenant.TenantId, actor.Value, rollback ? "grading.formula.rollback" : "grading.formula.publish",
+                    $"formula:v{version}", new
+                    {
+                        oldVersion = previous?.Version, newVersion = version,
+                        oldWeights = previous is null ? null : new { previous.AttendanceWeight, previous.MidtermWeight, previous.FinalWeight },
+                        newWeights = new { item.AttendanceWeight, item.MidtermWeight, item.FinalWeight }
+                    });
                 await db.SaveChangesAsync(ct);
+                AdminAudit.Expose(http, entry);
                 return true;
             }, ct);
             return found ? Results.Ok(new { version, published = true }) : Results.NotFound();

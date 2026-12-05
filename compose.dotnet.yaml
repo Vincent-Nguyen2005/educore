@@ -37,6 +37,8 @@ services:
       Tenants__b__Id: 22222222-2222-4222-8222-222222222222
       DemoSeed__AdminEmail: ${DEMO_ADMIN_EMAIL:?set DEMO_ADMIN_EMAIL}
       DemoSeed__AdminPassword: ${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD}
+      DemoSeed__Formulas__a: "20,30,50"
+      DemoSeed__Formulas__b: "10,30,60"
       LoadDemo__ResultsPath: /demo-results
     volumes:
       - ./results:/demo-results:ro

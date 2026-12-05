@@ -52,13 +52,41 @@ try {
     const value = document.querySelector('.live-stats article strong')?.textContent || ''
     return Number(value.replace(/[^0-9]/g, '')) === target
   }, before + 1, { timeout: 12000 })
+  // Session header: who is logged in, role, tenant badge and token countdown.
+  const header = page.getByRole('banner', { name: 'Tài khoản đang đăng nhập' })
+  await header.getByText('Đang đăng nhập:').waitFor()
+  await page.locator('.tenant-badge.tenant-a').waitFor()
+  const headerText = await header.textContent()
+  if (!headerText.includes(email.toLowerCase()) || !headerText.includes('Vai trò: TenantAdmin') || !headerText.includes('[A]') || !/Token còn \d\d:\d\d/.test(headerText))
+    throw new Error(`Session header is incomplete: ${headerText}`)
+  // Isolation check button: token A + header B must be blocked.
+  await page.getByRole('button', { name: 'Kiểm tra cách ly' }).click()
+  await page.locator('[data-testid="isolation-result"].pass').waitFor()
+  // Grading formula "Tính thử" with the shared sample must match QA-04 (A = 8,2).
+  await page.getByRole('button', { name: 'Công thức điểm' }).click()
+  await page.getByRole('button', { name: 'Tính thử' }).click()
+  const total = await page.getByTestId('preview-total').textContent()
+  if (!total.includes('8,2')) throw new Error(`Tenant A preview mismatch: ${total}`)
+  // Audit page refreshes by itself and shows the student update made through the API.
+  await page.getByRole('button', { name: 'Nhật ký thao tác' }).click()
+  await page.locator('.audit-table').waitFor()
+  const renamed = await page.request.put(`${base}/api/students/${studentId}`, {
+    headers: { 'X-Tenant-Slug': 'a', Authorization: `Bearer ${token}` },
+    data: { studentNumber: `LIVE-${studentId.slice(0, 8)}`, fullName: 'Dashboard polling check (audit)' },
+  })
+  const auditId = renamed.headers()['x-audit-id']
+  if (renamed.status() !== 204 || !auditId) throw new Error(`Audited update failed: ${renamed.status()}`)
+  const auditStart = Date.now()
+  await page.locator('.audit-table tbody tr td:first-child', { hasText: new RegExp(`^${auditId}$`) }).waitFor({ timeout: 7000 })
+  const auditSeconds = (Date.now() - auditStart) / 1000
   if (process.env.EDUCORE_DASHBOARD_SCREENSHOT) {
     await page.screenshot({ path: process.env.EDUCORE_DASHBOARD_SCREENSHOT, fullPage: true })
   }
   if (process.env.EDUCORE_DASHBOARD_PANEL_SCREENSHOT) {
     await page.locator('.load-demo').screenshot({ path: process.env.EDUCORE_DASHBOARD_PANEL_SCREENSHOT })
   }
-  console.log(JSON.stringify({ adminPage: true, autoRefresh: true, before, after: before + 1, tenant: 'a', loadRun: demo.run, loadCount: demo.count, crossTenant: 403, anonymous: 401 }))
+  console.log(JSON.stringify({ adminPage: true, autoRefresh: true, before, after: before + 1, tenant: 'a', loadRun: demo.run, loadCount: demo.count, crossTenant: 403, anonymous: 401,
+    sessionHeader: true, isolationButton: 'ĐẠT', gradingPreviewA: total.trim(), auditRowVisibleSeconds: auditSeconds, auditId }))
 } finally {
   try {
     if (studentId && token) {

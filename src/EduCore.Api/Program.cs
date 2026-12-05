@@ -81,13 +81,25 @@ app.MapExamEndpoints();
 app.MapGradingEndpoints();
 app.MapPluginEndpoints();
 app.MapAdminDashboardEndpoints();
+app.MapAdminAuditEndpoints();
 
-app.MapPost("/api/auth/login", async (LoginRequest request, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
+app.MapPost("/api/auth/login", async (LoginRequest request, HttpContext http, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password)) return Results.BadRequest();
     var user = await session.RunAsync(db => db.Users.AsNoTracking()
         .SingleOrDefaultAsync(x => x.Email == request.Email.ToLowerInvariant() && x.Active, ct), ct);
     if (user is null || !PasswordService.Verify(request.Password, user.PasswordHash)) return Results.Unauthorized();
+    if (user.Role != "Student")
+    {
+        // Staff logins are audited; student logins are high-volume exam traffic and stay out of the admin trail.
+        var entry = await session.RunAsync(async db =>
+        {
+            var item = AdminAudit.Add(db, tenant.TenantId, user.Id, "auth.login", user.Email, new { role = user.Role });
+            await db.SaveChangesAsync(ct);
+            return item;
+        }, ct);
+        AdminAudit.Expose(http, entry);
+    }
     return Results.Ok(new { access_token = tokens.Create(user), expires_in = 1800, role = user.Role, tenantId = tenant.TenantId, studentId = user.StudentId });
 });
 
@@ -99,40 +111,58 @@ students.MapGet("/{id:guid}", async (Guid id, TenantDbSession session, Cancellat
     var entity = await session.RunAsync(db => db.Students.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct), ct);
     return entity is null ? Results.NotFound() : Results.Ok(entity);
 });
-students.MapPost("/", async (StudentRequest request, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
+students.MapPost("/", async (StudentRequest request, HttpContext http, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(request.StudentNumber) || request.StudentNumber.Length > 64 ||
         string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Length > 200) return Results.BadRequest();
+    if (AdminAudit.UserId(http.User) is not Guid actor) return Results.Forbid();
     var entity = new Student { Id = Guid.NewGuid(), TenantId = tenant.TenantId, StudentNumber = request.StudentNumber.Trim(), FullName = request.FullName.Trim() };
-    await session.RunAsync(async db => { db.Students.Add(entity); await db.SaveChangesAsync(ct); return true; }, ct);
+    var entry = await session.RunAsync(async db =>
+    {
+        db.Students.Add(entity);
+        var item = AdminAudit.Add(db, tenant.TenantId, actor, "student.create", $"student:{entity.StudentNumber}",
+            new { id = entity.Id, entity.StudentNumber, entity.FullName });
+        await db.SaveChangesAsync(ct);
+        return item;
+    }, ct);
+    AdminAudit.Expose(http, entry);
     return Results.Created($"/api/students/{entity.Id}", entity);
 });
-students.MapPut("/{id:guid}", async (Guid id, StudentRequest request, TenantDbSession session, CancellationToken ct) =>
+students.MapPut("/{id:guid}", async (Guid id, StudentRequest request, HttpContext http, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(request.StudentNumber) || request.StudentNumber.Length > 64 ||
         string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Length > 200) return Results.BadRequest();
-    var updated = await session.RunAsync(async db =>
+    if (AdminAudit.UserId(http.User) is not Guid actor) return Results.Forbid();
+    var entry = await session.RunAsync(async db =>
     {
         var entity = await db.Students.SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (entity is null) return false;
+        if (entity is null) return null;
+        var before = new { entity.StudentNumber, entity.FullName };
         entity.StudentNumber = request.StudentNumber.Trim();
         entity.FullName = request.FullName.Trim();
+        var item = AdminAudit.Add(db, tenant.TenantId, actor, "student.update", $"student:{entity.StudentNumber}",
+            new { id, before, after = new { entity.StudentNumber, entity.FullName } });
         await db.SaveChangesAsync(ct);
-        return true;
+        return item;
     }, ct);
-    return updated ? Results.NoContent() : Results.NotFound();
+    AdminAudit.Expose(http, entry);
+    return entry is not null ? Results.NoContent() : Results.NotFound();
 });
-students.MapDelete("/{id:guid}", async (Guid id, TenantDbSession session, CancellationToken ct) =>
+students.MapDelete("/{id:guid}", async (Guid id, HttpContext http, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
 {
-    var deleted = await session.RunAsync(async db =>
+    if (AdminAudit.UserId(http.User) is not Guid actor) return Results.Forbid();
+    var entry = await session.RunAsync(async db =>
     {
         var entity = await db.Students.SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (entity is null) return false;
+        if (entity is null) return null;
         db.Students.Remove(entity);
+        var item = AdminAudit.Add(db, tenant.TenantId, actor, "student.delete", $"student:{entity.StudentNumber}",
+            new { id, entity.StudentNumber, entity.FullName });
         await db.SaveChangesAsync(ct);
-        return true;
+        return item;
     }, ct);
-    return deleted ? Results.NoContent() : Results.NotFound();
+    AdminAudit.Expose(http, entry);
+    return entry is not null ? Results.NoContent() : Results.NotFound();
 });
 
 var courses = app.MapGroup("/api/courses").RequireAuthorization(policy => policy.RequireRole("TenantAdmin", "Registrar"));
@@ -190,6 +220,7 @@ if (!string.IsNullOrWhiteSpace(seedEmail) && !string.IsNullOrWhiteSpace(seedPass
         var tenant = scope.ServiceProvider.GetRequiredService<TenantContext>();
         tenant.Set(catalog.Find(slug)!);
         var session = scope.ServiceProvider.GetRequiredService<TenantDbSession>();
+        var formula = app.Configuration[$"DemoSeed:Formulas:{slug}"]?.Split(',').Select(x => decimal.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         await session.RunAsync(async db =>
         {
             if (!await db.Users.AnyAsync(x => x.Email == seedEmail))
@@ -199,8 +230,13 @@ if (!string.IsNullOrWhiteSpace(seedEmail) && !string.IsNullOrWhiteSpace(seedPass
                     Id = Guid.NewGuid(), TenantId = tenant.TenantId, Email = seedEmail,
                     PasswordHash = PasswordService.Hash(seedPassword), Role = "TenantAdmin"
                 });
-                await db.SaveChangesAsync();
             }
+            // Optional demo default (QA-04 sample: A 20/30/50 -> 8.2, B 10/30/60 -> 8.3); only when the tenant has none.
+            if (formula is { Length: 3 } && GradingCalculator.ValidWeights(formula[0], formula[1], formula[2]) &&
+                !await db.GradingFormulas.AnyAsync())
+                db.GradingFormulas.Add(new GradingFormula { TenantId = tenant.TenantId, Version = 1, Published = true,
+                    AttendanceWeight = formula[0], MidtermWeight = formula[1], FinalWeight = formula[2] });
+            await db.SaveChangesAsync();
             return true;
         }, CancellationToken.None);
     }

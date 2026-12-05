@@ -24,6 +24,7 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
     public DbSet<TenantPlugin> TenantPlugins => Set<TenantPlugin>();
     public DbSet<PluginDelivery> PluginDeliveries => Set<PluginDelivery>();
     public DbSet<PluginAudit> PluginAudit => Set<PluginAudit>();
+    public DbSet<AdminAuditLog> AdminAuditLog => Set<AdminAuditLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -185,6 +186,18 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.PluginId).HasMaxLength(64);
             entity.Property(x => x.Action).HasMaxLength(32);
             entity.HasOne<TenantPlugin>().WithMany().HasForeignKey(x => new { x.TenantId, x.PluginId });
+        });
+        modelBuilder.Entity<AdminAuditLog>(entity =>
+        {
+            entity.ToTable("admin_audit_log"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id");
+            entity.Property(x => x.UserId).HasColumnName("user_id");
+            entity.Property(x => x.Action).HasColumnName("action").HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Target).HasColumnName("target").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb").IsRequired();
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
         });
     }
 }

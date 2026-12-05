@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 Push-Location $root
 try {
-    docker compose --env-file .env.dotnet -f compose.dotnet.yaml up -d net-db | Out-Null
+    docker compose --env-file .env.dotnet -f compose.dotnet.yaml up -d --wait net-db | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cannot start .NET PostgreSQL' }
     $migrations = @(
         @{ File = '001_dotnet_shared_schema.sql'; Check = "SELECT to_regclass('public.students')" },
@@ -12,7 +12,8 @@ try {
         @{ File = '005_grading.sql'; Check = "SELECT to_regclass('public.grading_formulas')" },
         @{ File = '006_tenant_registry.sql'; Check = "SELECT to_regclass('public.tenant_registry')" },
         @{ File = '007_submission_hot_path.sql'; Check = "SELECT to_regprocedure('public.submit_exam(uuid,uuid,uuid,uuid,uuid,jsonb)')" },
-        @{ File = '008_plugin_registry.sql'; Check = "SELECT to_regclass('public.plugin_catalog')" }
+        @{ File = '008_plugin_registry.sql'; Check = "SELECT to_regclass('public.plugin_catalog')" },
+        @{ File = '009_admin_audit_log.sql'; Check = "SELECT to_regclass('public.admin_audit_log')" }
     )
     foreach ($migration in $migrations) {
         $found = docker compose --env-file .env.dotnet -f compose.dotnet.yaml exec -T net-db psql -U postgres -d educore_net -Atc $migration.Check

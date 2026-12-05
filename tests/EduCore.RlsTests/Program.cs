@@ -69,13 +69,13 @@ try
             WHERE n.nspname = 'public' AND c.relname IN ('app_users','students','courses','lecturers','semesters',
               'exams','questions','exam_attempts','exam_submissions','submission_receipts','submission_outbox',
               'grading_formulas','grading_audit','grade_results',
-              'tenant_plugins','plugin_deliveries','plugin_audit')
+              'tenant_plugins','plugin_deliveries','plugin_audit','admin_audit_log')
               AND c.relrowsecurity AND c.relforcerowsecurity
               AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
               AND (SELECT count(DISTINCT p.polcmd) FROM pg_policy p WHERE p.polrelid = c.oid
                    AND p.polcmd IN ('r','a','w','d')) = 4
             """, c);
-        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == 17, "all seventeen tenant tables FORCE RLS with four operation policies and different owner");
+        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == 18, "all eighteen tenant tables FORCE RLS with four operation policies and different owner");
         try
         {
             await using var forbiddenCatalogWrite = new NpgsqlCommand("INSERT INTO public.tenant_registry (\"Id\",\"Slug\",\"State\") VALUES (gen_random_uuid(),'forbidden-test','Active')", c);
@@ -113,6 +113,8 @@ try
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.tenant_plugins WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin installations cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.plugin_deliveries WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin deliveries cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.plugin_audit WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin audit cannot be read across tenants");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.admin_audit_log WHERE tenant_id = '22222222-2222-4222-8222-222222222222'") == 0, "admin audit log cannot be read across tenants");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.admin_audit_log WHERE tenant_id <> current_tenant_id()") == 0, "admin audit log only exposes the current tenant");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "raw SELECT cannot see B");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students") >= 1, "raw SELECT sees A");
         Check(await Scalar(c, tx, "UPDATE public.students SET \"FullName\" = 'temporary' RETURNING 1") >= 1, "UPDATE own row without WHERE");
@@ -141,6 +143,9 @@ try
     }
     Check(await Rejected(tenantA, $"INSERT INTO public.students (\"TenantId\", \"Id\", \"StudentNumber\", \"FullName\") VALUES ('{tenantB}', gen_random_uuid(), '{marker}X', 'X')"), "cross-tenant INSERT rejected");
     Check(await Rejected(tenantA, $"UPDATE public.students SET \"TenantId\" = '{tenantB}' WHERE \"Id\" = '{aId}'"), "cross-tenant UPDATE rejected");
+    Check(await Rejected(tenantA, "DELETE FROM public.admin_audit_log"), "admin audit log is append-only (DELETE denied)");
+    Check(await Rejected(tenantA, "UPDATE public.admin_audit_log SET action = 'x'"), "admin audit log is append-only (UPDATE denied)");
+    Check(await Rejected(tenantA, $"INSERT INTO public.admin_audit_log (tenant_id, user_id, action, target) SELECT '{tenantB}', gen_random_uuid(), 'x', 'x'"), "cross-tenant admin audit INSERT rejected");
     await InTenant("not-a-uuid", async (c, tx) =>
     {
         try { await Scalar(c, tx, "SELECT count(*) FROM public.students"); throw new Exception("Invalid context unexpectedly succeeded"); }
