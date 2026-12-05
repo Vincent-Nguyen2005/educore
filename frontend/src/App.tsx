@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import AcademicCatalog from './AcademicCatalog'
 import StudentExam from './StudentExam'
+import LiveDashboard from './LiveDashboard'
 
 type Student = { id: string; studentNumber: string; fullName: string }
 type Course = { id: string; code: string; title: string }
@@ -195,7 +196,7 @@ function App() {
       {busy && <p className="message" role="status">Đang xử lý…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
-      {section === 'dashboard' && <div className="stats"><article><p>Sinh viên</p><strong>{students.length}</strong><span>Trong danh sách hiện tại</span></article><article><p>Học phần</p><strong>{courses.length}</strong><span>Trong danh sách hiện tại</span></article></div>}
+      {section === 'dashboard' && (session.role === 'TenantAdmin' ? <LiveDashboard session={session} /> : <div className="stats"><article><p>Sinh viên</p><strong>{students.length}</strong><span>Trong danh sách hiện tại</span></article><article><p>Học phần</p><strong>{courses.length}</strong><span>Trong danh sách hiện tại</span></article></div>)}
       {section === 'students' && <div className="stack">
         <section className="panel"><h2>{editingStudent ? 'Sửa sinh viên' : 'Thêm sinh viên'}</h2><form className="inline-form" onSubmit={saveStudent}>
           <label>Mã sinh viên<input required maxLength={64} value={studentNumber} onChange={e => setStudentNumber(e.target.value)} /></label>

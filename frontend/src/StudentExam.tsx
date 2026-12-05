@@ -29,8 +29,16 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
   const headers = { 'Content-Type': 'application/json', 'X-Tenant-Slug': session.tenant, Authorization: `Bearer ${session.token}` }
 
   const persist = useCallback((next: Draft) => {
-    localStorage.setItem(key, JSON.stringify(next))
-    setDraft(next)
+    try {
+      localStorage.setItem(key, JSON.stringify(next))
+      setDraft(next)
+      setError('')
+      return true
+    } catch {
+      setError('Không thể lưu bản nháp trên thiết bị (bộ nhớ đầy hoặc bị chặn). Hãy giải phóng bộ nhớ rồi thử lại; thay đổi này chưa được lưu.')
+      setStatus('Bản nháp mới chưa được lưu trên thiết bị.')
+      return false
+    }
   }, [key])
 
   useEffect(() => {
@@ -133,15 +141,15 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
   }, [view, draft.receiptId, session.token, session.tenant])
 
   function changeAnswer(id: string, value: string) {
-    persist({ ...draft, sequence: draft.sequence + 1, answers: { ...draft.answers, [id]: value } })
-    setStatus('Đã lưu trên thiết bị; đang chờ đồng bộ.')
+    if (persist({ ...draft, sequence: draft.sequence + 1, answers: { ...draft.answers, [id]: value } }))
+      setStatus('Đã lưu trên thiết bị; đang chờ đồng bộ.')
   }
 
   async function submit() {
     if (!view) return
     const idempotencyKey = draft.idempotencyKey || crypto.randomUUID()
     const next = { ...draft, idempotencyKey }
-    persist(next)
+    if (!persist(next)) return
     setBusy(true); setError('')
     try {
       await saveServer()
@@ -150,8 +158,8 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
       })
       if (!response.ok) throw new Error(`Chưa xác nhận nộp bài (HTTP ${response.status}). Hãy thử lại với cùng mã biên nhận.`)
       const receipt: { id: string; status: string } = await response.json()
-      persist({ ...next, receiptId: receipt.id })
-      setStatus('Máy chủ đã xác nhận nhận bài; đang xử lý.')
+      if (persist({ ...next, receiptId: receipt.id }))
+        setStatus('Máy chủ đã xác nhận nhận bài; đang xử lý.')
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }

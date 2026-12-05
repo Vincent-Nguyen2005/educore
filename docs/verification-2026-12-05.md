@@ -1,0 +1,33 @@
+# Slide audit and local verification — 05/12/2026
+
+Source reviewed: `C:/Users/Admin/Downloads/EduCore_Slide.pptx` (18 slides). The earlier screenshot of slide 17 contains a different four-item list than this source file. The original was not modified. Corrected copies are in `deliverables/EduCore_Slide_corrected.pptx` and `.pdf`; `scripts/revise-slide.ps1` reproduces the text corrections. PowerPoint opened the corrected deck and rendered all 18 slides to PDF. Slides 7–9, 11–13, 15–17 were visually inspected; slide 16 initially overflowed and was shortened before the final export.
+
+## Corrections to the slides
+
+- Slides 7–9, 11 and 15 incorrectly presented database-per-tenant as the implemented or chosen .NET architecture. The local .NET stack uses a shared PostgreSQL schema with tenant ID and FORCE RLS. ADR-008 remains Proposed; database-per-tenant is an alternative needing restore and fairness evidence.
+- Slides 8 and 15 described IndexedDB as implemented. The actual exam draft uses `localStorage`. The corrected deck names it and reports the new quota test.
+- Slides 7, 11–13 implied the worker already grades submissions and that all CRC/plugin extension points are implemented. The worker processes receipt status asynchronously; notification is the tested plugin. The corrected deck marks other extensions and class/enrollment work as design or pending.
+- Slide 16 had empty result cells. The corrected deck uses measured local results and keeps each scenario at Fail or Partial. Slide 17 lists remaining work using the current evidence.
+- Slide 5 preserves the original S1 target of p95 <1s while noting the newer .NET QA document uses <2s. These thresholds need one approved definition before claiming acceptance. The 8K/5s burst fails either threshold.
+
+## Dashboard delivered and checked
+
+`GET /api/admin/dashboard` requires TenantAdmin and uses `TenantDbSession` so PostgreSQL FORCE RLS and the EF tenant filters apply. It returns tenant-scoped counts for students, courses, exams, active exams, open attempts, submissions today (UTC), receipt states and the 10 most recent receipt IDs/statuses, with `Cache-Control: no-store`. The React admin dashboard polls every 5 seconds while visible, shows its sample time and an error if refresh fails, and does not display stale data as current.
+
+Local API test: Tenant A student count changed 16,049 → 16,050 after creating one test row, while Tenant B stayed 16; Student access and A-token/B-header access both returned HTTP 403. The test row was deleted. Repeatable `tests/integration-dashboard-dotnet.ps1`: A count 16,054 → 16,055, B stayed 17, cross-tenant 403 and anonymous 401; cleanup succeeded. Isolated headless Edge `tests/run-admin-dashboard-browser.ps1`: count automatically updated 16,055 → 16,056 within 12 seconds, without a manual refresh; cleanup succeeded. The running page at `http://127.0.0.1:5174/` was also opened with a TenantAdmin login and showed real database values and recent receipts.
+
+## Rechecked scenarios
+
+| Item | Command / evidence | Result | Full scenario status |
+|---|---|---|---|
+| QA-01 / S1 load | Previous [8K/55s](../results/qa01-dotnet-8000-55-4e408352d5eb.json) and [8K/5s](../results/qa01-dotnet-8000-5-f67200b635b3.json) raw results | 8K/55s: 8,000 ACK before 60s, p95 503ms, 0 missing acknowledged receipts. 8K/5s: 4,435 ACK, 3,565 client errors, 4 commits without client ACK. No new burst run after a performance change; scheduled pre-scaling is not implemented. | **Fail** |
+| A/B grading and RLS | `tests/integration-grading-dotnet.ps1`; `tests/run-rls-dotnet.ps1` | A=8.2, B=8.3; invalid weights rejected; publish/rollback and historical snapshot passed. 23 RLS assertions passed and physical backend connection was reused. | Partial; membership revocation and backup/queue paths remain |
+| Notification plugin | `tests/integration-plugin-dotnet.ps1`; [raw](../results/qa04-plugin-20261205-074958.json) | Install, enable, deliver, disable and uninstall passed; Tenant B did not receive A's event; 0 duplicate deliveries; core container unchanged. First sandboxed run could not access Docker and was not counted; unrestricted retry passed. | Partial; grading/dashboard extensions and invalid manifest tests remain |
+| Offline 60s and browser quota / R4 | `tests/run-browser-offline-quota.ps1`; [raw](../results/qa02-offline-quota-20261205-075354.json) | Edge Service Worker controlled the page; offline for 60s; reload restored the draft. Browser `localStorage` quota was reached and a simulated `QuotaExceededError` on exam-key writes confirmed the UI shows an error and does not claim an unsaved change was saved. After reconnection, PostgreSQL showed 1 submission and 1 receipt. | Partial; IndexedDB is not implemented, authenticated exam UI still needs online re-login after full process reopen; peer review is external |
+| Full browser close/reopen regression | `tests/run-browser-close-reopen.ps1`; [raw](../results/qa02-browser-close-reopen-20261205-080539.json) | Offline shell and local draft survived; authenticated exam UI was not visible until online re-login. After login, the exact answer returned and PostgreSQL had 1 submission/1 receipt. | **In Progress** for offline authenticated reopening |
+| QA-05 / S5 tenant onboarding | `tests/integration-provisioning-dotnet.ps1` | Tenant C login, default 8.2 formula, A/C isolation and idempotent provisioning retry passed. Prior technical provisioning time: 18.68s. | Partial; DNS, plugin defaults, failure injection, 50-tenant migration and business-time evidence remain |
+| Dashboard and exam regression | `dotnet build EduCore.slnx --no-restore`; `dotnet test EduCore.slnx --no-restore`; `npm.cmd run build`; `tests/integration-exam-dotnet.ps1` | Backend and frontend builds passed; xUnit 6/6; ordinary exam/idempotency/receipt integration passed. | Dashboard delivered; whole-project Definition of Done remains open |
+
+The browser quota check uses actual browser storage exhaustion plus a deterministic write-failure injection for the exam key. It does not prove IndexedDB quota behavior. The test leaves the original user PPTX unchanged and does not claim AWS deployment or production SLA. No peer review by an independent group was performed in this session.
+
+Final `docker compose ps` check: local .NET API, web, worker, publisher, PostgreSQL, RabbitMQ, Redis and notification plugin were Up; PostgreSQL, RabbitMQ, Redis and the plugin reported healthy. The original Python prototype containers also remained Up. Git changes were left uncommitted.

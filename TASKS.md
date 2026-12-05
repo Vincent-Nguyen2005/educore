@@ -112,3 +112,23 @@ Regression sau sửa offline: `dotnet build EduCore.slnx --no-restore` PASS 0 wa
 | QA-05, tenant backup/restore, migration 50 tenant | Pending | Chưa kiểm chứng thêm trong đợt này. Không thay đổi ADR Proposed. |
 
 Lệnh đã chạy: `dotnet build EduCore.slnx --no-restore`, `dotnet test EduCore.slnx --no-restore`, `npm.cmd run build`, `scripts/start-dotnet-stack.ps1`, `tests/benchmark-noisy-neighbor.ps1`, `tests/run-load-dotnet.ps1` (8K/55s và 8K/5s), `tests/run-browser-close-reopen.ps1`, `tests/integration-worker-fault-dotnet.ps1` ở cả hai checkpoint, `tests/integration-exam-dotnet.ps1`, `tests/integration-dotnet.ps1`, `tests/integration-grading-dotnet.ps1`, `tests/run-rls-dotnet.ps1`. Chi tiết và raw evidence: `docs/phase4-part2-report.md`. Chưa commit/push.
+
+## Kiểm chứng và dashboard admin ngày 05/12/2026
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Trang dữ liệu admin | **Done (local)** | API tenant-scoped, TenantAdmin only; React tự cập nhật mỗi 5s. Integration A tăng 1/B giữ nguyên, cross-tenant 403, anonymous 401; headless Edge tự thấy số mới. Xem `docs/verification-2026-12-05.md`. |
+| QA-01 burst / pre-scaling | **Fail / In Progress** | Không có thay đổi capacity hoặc pre-scaling; giữ nguyên kết quả 8K/5s Fail. Không gắn nhãn Pass từ kết quả 8K/55s. |
+| QA-02 offline 60s và quota | **In Progress** | Browser offline 60s + reload + quota `localStorage` PASS cho nhánh đã thử; UI không báo lưu thành công khi quota error; 1 submission/1 receipt. Đóng/mở toàn process kiểm tra lại: shell/draft còn nhưng UI thi cần login online; IndexedDB, RPO/RTO tổng thể chưa đạt đủ. |
+| QA-03 A/B isolation | **In Progress** | RLS 23 assertions PASS, grading A/B PASS, dashboard student/cross-tenant bị chặn. Membership revocation và backup/cache/queue isolation còn thiếu. |
+| QA-04 plugin | **In Progress** | Notification lifecycle A/B và không redeploy core PASS; grading/dashboard plugin extensions và invalid manifest còn thiếu. |
+| QA-05 onboarding | **In Progress** | Tenant C login/cách ly/idempotent retry PASS; DNS, plugin defaults, fault injection, 50 tenant còn thiếu. |
+| Slide | **Done (corrected copy)** | Bản gốc giữ nguyên; PPTX/PDF hiệu chỉnh trong `deliverables/`, PowerPoint mở được 18 slide. Peer review từ nhóm độc lập vẫn Pending. |
+
+## Demo thử tải trực quan ngày 05/12/2026
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Panel QA-01 trên trang admin | **Done (local)** | Polling số liệu tiến độ mỗi giây từ tệp kết quả chỉ đọc; TenantAdmin only, A/B 403, anonymous 401; headless Edge đã hiển thị run `27b9428742f2`. Xem `docs/admin-live-load-demo-2026-12-05.md`. |
+| QA-01 8.000/5s | **Fail** | Run `27b9428742f2`: 3.320 request bắt đầu/5s, 128 ACK/5s, 4.243 ACK cuối lượt, 3.757 lỗi, p95 25.034,63ms, 12 commit không có ACK phía client, 0 mất receipt đã ACK/0 trùng. Test runner exit 0 chỉ là hoàn tất đo; không phải scenario PASS. |
+| Slide và DOCX | **Done cho bản cập nhật nội dung** | `deliverables/EduCore_Slide_2026-12-05.pptx` và `deliverables/EduCore_Giai_phap_bai_toan_2026-12-05.docx` phản ánh mã dashboard và số liệu run mới. PowerPoint xuất PDF 19 slide, trang 18 có ảnh panel admin thật; trang 16–18 không tràn chữ. Word mở lại DOCX thành công, 5 trang/1.955 từ. |

@@ -35,6 +35,21 @@ var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<str
 }).Build();
 var tokens = new TokenService(config);
 var safeToClean = true;
+var resultsFolder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "results"));
+Directory.CreateDirectory(resultsFolder);
+var progressPath = Path.Combine(resultsFolder, $"qa01-progress-{tenantSlug}.json");
+var startedAtUtc = DateTimeOffset.UtcNow;
+var startedCount = 0;
+var completedCount = 0;
+var acknowledgedCount = 0;
+var errorCount = 0;
+
+async Task WriteProgress(object snapshot)
+{
+    var temporary = progressPath + ".tmp";
+    await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(snapshot));
+    File.Move(temporary, progressPath, true);
+}
 
 async Task Execute(string sql, params (string Name, object Value)[] values)
 {
@@ -45,6 +60,8 @@ async Task Execute(string sql, params (string Name, object Value)[] values)
 
 try
 {
+    await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "preparing", startedAtUtc,
+        started = 0, completed = 0, acknowledged = 0, errors = 0, elapsedSeconds = 0.0 });
     await Execute("INSERT INTO public.exams (\"TenantId\",\"Id\",\"Title\",\"OpensAt\",\"ClosesAt\") VALUES (@t,@e,@title,now()-interval '1 minute',now()+interval '30 minutes')",
         ("t", tenantId), ("e", examId), ("title", $"Load {run}"));
     await Execute("INSERT INTO public.questions (\"TenantId\",\"Id\",\"ExamId\",\"Prompt\") VALUES (@t,@q,@e,'Load question')",
@@ -90,6 +107,15 @@ try
         if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
     }
     var watch = Stopwatch.StartNew();
+    using var progressTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+    var progressTask = Task.Run(async () =>
+    {
+        while (await progressTimer.WaitForNextTickAsync())
+            await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "running", startedAtUtc,
+                started = Volatile.Read(ref startedCount), completed = Volatile.Read(ref completedCount),
+                acknowledged = Volatile.Read(ref acknowledgedCount), errors = Volatile.Read(ref errorCount),
+                elapsedSeconds = Math.Round(watch.Elapsed.TotalSeconds, 2) });
+    });
     var tasks = targets.Select(async (target, index) =>
     {
         var due = TimeSpan.FromTicks((long)(TimeSpan.TicksPerSecond * (double)seconds * index / count));
@@ -99,6 +125,7 @@ try
         try
         {
             sentAt[index] = watch.Elapsed.TotalSeconds;
+            Interlocked.Increment(ref startedCount);
             using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/exam-attempts/{target.Attempt}/submit");
             request.Headers.Add("X-Tenant-Slug", tenantSlug);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Token);
@@ -123,10 +150,15 @@ try
                 latency[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 completedAt[index] = watch.Elapsed.TotalSeconds;
             }
+            if (codes[index] == 202) Interlocked.Increment(ref acknowledgedCount);
+            else Interlocked.Increment(ref errorCount);
+            Interlocked.Increment(ref completedCount);
         }
         finally { limit.Release(); }
     }).ToArray();
     await Task.WhenAll(tasks);
+    progressTimer.Dispose();
+    await progressTask;
     var elapsed = watch.Elapsed.TotalSeconds;
     var ack = codes.Count(x => x == (int)HttpStatusCode.Accepted);
     var errors = codes.Length - ack;
@@ -182,9 +214,12 @@ try
     };
     var output = JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });
     Console.WriteLine(output);
-    var resultsFolder = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "results");
-    Directory.CreateDirectory(resultsFolder);
     await File.WriteAllTextAsync(Path.Combine(resultsFolder, $"qa01-dotnet-{count}-{seconds}-{run}.json"), output);
+    await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "complete", startedAtUtc,
+        started = startedCount, completed = completedCount, acknowledged = ack, errors, elapsedSeconds = Math.Round(elapsed, 2),
+        result.acknowledgedWithinSchedule, result.requestsStartedWithinSchedule, result.p95Ms,
+        result.persisted, result.lostAcknowledged, result.persistedWithoutClientAck, result.duplicates,
+        result.processed, result.drainSeconds });
 }
 finally
 {

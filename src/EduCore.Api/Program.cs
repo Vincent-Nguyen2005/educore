@@ -80,6 +80,7 @@ app.MapAcademicEndpoints();
 app.MapExamEndpoints();
 app.MapGradingEndpoints();
 app.MapPluginEndpoints();
+app.MapAdminDashboardEndpoints();
 
 app.MapPost("/api/auth/login", async (LoginRequest request, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
 {

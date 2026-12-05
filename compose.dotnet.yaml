@@ -37,6 +37,9 @@ services:
       Tenants__b__Id: 22222222-2222-4222-8222-222222222222
       DemoSeed__AdminEmail: ${DEMO_ADMIN_EMAIL:?set DEMO_ADMIN_EMAIL}
       DemoSeed__AdminPassword: ${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD}
+      LoadDemo__ResultsPath: /demo-results
+    volumes:
+      - ./results:/demo-results:ro
     ports:
       - "8082:8080"
     depends_on:
