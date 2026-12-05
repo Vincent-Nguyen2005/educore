@@ -8,6 +8,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
     dotnet publish src/EduCore.NotificationPlugin/EduCore.NotificationPlugin.csproj -c Release --no-restore -o deploy/notification-plugin
     if ($LASTEXITCODE -ne 0) { throw 'notification plugin publish failed' }
+    dotnet publish src/EduCore.PlagiarismMock/EduCore.PlagiarismMock.csproj -c Release --no-restore -o deploy/plagiarism-mock
+    if ($LASTEXITCODE -ne 0) { throw 'plagiarism mock publish failed' }
+    # Built with plain docker build (compose bake asks for extra fs entitlements for this Dockerfile on Windows).
+    docker build -q -f src/EduCore.PlagiarismMock/Dockerfile.local -t educore-plagiarism-mock:local . | Out-Null
     Push-Location frontend
     try {
         npm.cmd run build
@@ -15,7 +19,7 @@ try {
     } finally { Pop-Location }
     docker compose --env-file .env.dotnet -f compose.dotnet.yaml build net-api net-web net-notification-plugin
     if ($LASTEXITCODE -ne 0) { throw 'docker compose build failed' }
-    docker compose --env-file .env.dotnet -f compose.dotnet.yaml up --no-build -d net-api net-worker net-publisher net-notification-plugin net-web net-redis net-rabbit
+    docker compose --env-file .env.dotnet -f compose.dotnet.yaml up --no-build -d net-api net-worker net-publisher net-notification-plugin plagiarism-mock net-web net-redis net-rabbit
     if ($LASTEXITCODE -ne 0) { throw 'docker compose failed' }
     docker compose --env-file .env.dotnet -f compose.dotnet.yaml ps
 } finally { Pop-Location }

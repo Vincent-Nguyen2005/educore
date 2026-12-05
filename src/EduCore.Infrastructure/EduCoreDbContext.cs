@@ -28,6 +28,12 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
     public DbSet<ClassSection> ClassSections => Set<ClassSection>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<ClassGrade> ClassGrades => Set<ClassGrade>();
+    public DbSet<ClassMaterial> ClassMaterials => Set<ClassMaterial>();
+    public DbSet<Assignment> Assignments => Set<Assignment>();
+    public DbSet<AssignmentSubmission> AssignmentSubmissions => Set<AssignmentSubmission>();
+    public DbSet<AttendanceSession> AttendanceSessions => Set<AttendanceSession>();
+    public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
+    public DbSet<RiskRule> RiskRules => Set<RiskRule>();
 
     // New tables (012+) use snake_case columns with tenant_id; maps every property of the entity accordingly.
     private static void SnakeCase<T>(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T> entity) where T : class
@@ -235,6 +241,45 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.Attendance).HasPrecision(4, 2);
             entity.Property(x => x.Midterm).HasPrecision(4, 2);
             entity.Property(x => x.Final).HasPrecision(4, 2);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<ClassMaterial>(entity =>
+        {
+            entity.ToTable("class_materials"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<Assignment>(entity =>
+        {
+            entity.ToTable("assignments"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<AssignmentSubmission>(entity =>
+        {
+            entity.ToTable("assignment_submissions"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Similarity).HasPrecision(5, 2);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<AttendanceSession>(entity =>
+        {
+            entity.ToTable("attendance_sessions"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<AttendanceRecord>(entity =>
+        {
+            entity.ToTable("attendance_records"); entity.HasKey(x => new { x.TenantId, x.SessionId, x.StudentId });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<RiskRule>(entity =>
+        {
+            entity.ToTable("risk_rules"); entity.HasKey(x => x.TenantId);
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.MinProjected).HasPrecision(4, 2);
+            entity.Property(x => x.MaxAbsencePct).HasPrecision(5, 2);
             SnakeCase(entity);
         });
     }

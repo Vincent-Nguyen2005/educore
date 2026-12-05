@@ -234,3 +234,73 @@ public sealed class ClassGrade
     public decimal? Final { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public sealed class ClassMaterial
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ClassId { get; set; }
+    public required string Title { get; set; }
+    public required string Kind { get; set; }
+    public string? Url { get; set; }
+    public string? FileName { get; set; }
+    public string? StoragePath { get; set; }
+    public string? ContentType { get; set; }
+    public long? SizeBytes { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class Assignment
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ClassId { get; set; }
+    public required string Title { get; set; }
+    public string Description { get; set; } = "";
+    public DateTimeOffset DueAt { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class AssignmentSubmission
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid AssignmentId { get; set; }
+    public Guid StudentId { get; set; }
+    public required string Content { get; set; }
+    public DateTimeOffset SubmittedAt { get; set; } = DateTimeOffset.UtcNow;
+    public string PlagiarismStatus { get; set; } = "Pending";
+    public decimal? Similarity { get; set; }
+    public int PlagiarismAttempts { get; set; }
+    public string? PlagiarismError { get; set; }
+    public DateTimeOffset? CheckedAt { get; set; }
+}
+
+public sealed class AttendanceSession
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid ClassId { get; set; }
+    public Guid? OpenedBy { get; set; }
+    public DateTimeOffset OpenedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
+public sealed class AttendanceRecord
+{
+    public Guid TenantId { get; set; }
+    public Guid SessionId { get; set; }
+    public Guid StudentId { get; set; }
+    public DateTimeOffset CheckedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class RiskRule
+{
+    public Guid TenantId { get; set; }
+    public decimal MinProjected { get; set; } = 4.0m;
+    public decimal MaxAbsencePct { get; set; } = 20m;
+    public int MaxMissing { get; set; } = 2;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}

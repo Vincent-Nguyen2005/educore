@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import AcademicCatalog from './AcademicCatalog'
-import StudentExam from './StudentExam'
+import { ClassesPage, ExamsPage, GradebookPage, RiskPage, StudentHome } from './LearningPages'
 import LiveDashboard from './LiveDashboard'
 import AdminHeader from './AdminHeader'
 import AuditLog from './AuditLog'
@@ -11,9 +11,10 @@ type Student = { id: string; studentNumber: string; fullName: string }
 type Course = { id: string; code: string; title: string }
 type Session = { token: string; tenant: string; role: string; tenantId: string; studentId: string | null }
 type SavedStudentSession = { session: Session; email: string; expiresAt: number }
-type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters' | 'grading' | 'plugins' | 'audit'
+type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters' | 'classes' | 'exams' | 'gradebook' | 'risk' | 'grading' | 'plugins' | 'audit'
 const sectionTitles: Record<Section, string> = {
   dashboard: 'Tổng quan', students: 'Sinh viên', lecturers: 'Giảng viên', courses: 'Học phần', semesters: 'Học kỳ',
+  classes: 'Lớp học phần', exams: 'Bài thi', gradebook: 'Bảng điểm', risk: 'Cảnh báo',
   grading: 'Công thức điểm', plugins: 'Plugin', audit: 'Nhật ký thao tác',
 }
 
@@ -90,7 +91,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!session || session.role === 'Student') return
+    if (!session || session.role === 'Student' || session.role === 'Lecturer') return
     let cancelled = false
     setBusy(true)
     reload(session).catch((e: Error) => { if (!cancelled) setError(e.message) })
@@ -109,12 +110,13 @@ function App() {
       })
       if (!response.ok) throw new Error(response.status === 401 ? 'Email hoặc mật khẩu không đúng.' : `Đăng nhập thất bại (HTTP ${response.status}).`)
       const data: { access_token: string; role: string; expires_in: number; tenantId: string; studentId: string | null } = await response.json()
-      if (!['TenantAdmin', 'Registrar', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
+      if (!['TenantAdmin', 'Registrar', 'Lecturer', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
       setPassword('')
       if (data.role === 'Student' && !data.studentId) throw new Error('Tài khoản sinh viên chưa được liên kết hồ sơ.')
       const active = { token: data.access_token, tenant, role: data.role, tenantId: data.tenantId, studentId: data.studentId }
       if (data.role === 'Student') sessionStorage.setItem('educore:student-session', JSON.stringify({ session: active, email, expiresAt: Date.now() + data.expires_in * 1000 }))
       else sessionStorage.removeItem('educore:student-session')
+      setSection(data.role === 'Lecturer' ? 'classes' : 'dashboard')
       setSession(active)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
@@ -189,10 +191,11 @@ function App() {
     </section>
   </main>
 
-  if (session.role === 'Student') return <StudentExam session={session} email={email} onLogout={() => logout()} />
+  if (session.role === 'Student') return <StudentHome session={session} email={email} onLogout={() => logout()} />
 
   const isAdmin = session.role === 'TenantAdmin'
-  const nav: Section[] = ['dashboard', 'students', 'lecturers', 'courses', 'semesters', 'grading', ...(isAdmin ? ['plugins', 'audit'] as Section[] : [])]
+  const nav: Section[] = session.role === 'Lecturer' ? ['classes', 'exams', 'gradebook', 'risk']
+    : ['dashboard', 'students', 'lecturers', 'courses', 'semesters', 'classes', ...(isAdmin ? ['exams'] as Section[] : []), 'gradebook', 'risk', 'grading', ...(isAdmin ? ['plugins', 'audit'] as Section[] : [])]
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -207,7 +210,7 @@ function App() {
     <main className="content">
       <AdminHeader session={session} onLogout={() => logout()} />
       <div className="toasts" aria-live="polite">{toasts.map(t => <div key={t.id} className="toast" role="status">{t.text}</div>)}</div>
-      <header><div><p className="eyebrow">{session.tenant.toUpperCase()} / QUẢN LÝ HỌC VỤ</p><h1>{sectionTitles[section]}</h1></div><button className="secondary" disabled={busy} onClick={() => reload(session).catch((e: Error) => setError(e.message))}>Làm mới</button></header>
+      <header><div><p className="eyebrow">{session.tenant.toUpperCase()} / QUẢN LÝ HỌC VỤ</p><h1>{sectionTitles[section]}</h1></div>{session.role !== 'Lecturer' && <button className="secondary" disabled={busy} onClick={() => reload(session).catch((e: Error) => setError(e.message))}>Làm mới</button>}</header>
       {busy && <p className="message" role="status">Đang xử lý…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
@@ -233,6 +236,10 @@ function App() {
         <section className="panel"><h2>Danh sách học phần <span className="count">{courses.length}</span></h2><div className="table-wrap"><table><thead><tr><th>Mã</th><th>Tên học phần</th><th>Thao tác</th></tr></thead><tbody>{courses.map(course => <tr key={course.id}><td>{course.code}</td><td>{course.title}</td><td><button className="text-button" onClick={() => { setEditingCourse(course.id); setCourseCode(course.code); setCourseTitle(course.title) }}>Sửa</button><button className="text-button danger" disabled={busy} onClick={() => removeCourse(course.id)}>Xóa</button></td></tr>)}</tbody></table>{courses.length === 0 && <p className="empty">Chưa có học phần.</p>}</div></section>
       </div>}
       {(section === 'lecturers' || section === 'semesters') && <AcademicCatalog session={session} kind={section} />}
+      {section === 'classes' && <ClassesPage session={session} role={session.role} />}
+      {section === 'exams' && <ExamsPage session={session} />}
+      {section === 'gradebook' && <GradebookPage session={session} role={session.role} />}
+      {section === 'risk' && <RiskPage session={session} role={session.role} />}
     </main>
   </div>
 }

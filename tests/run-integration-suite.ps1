@@ -1,4 +1,4 @@
-<#
+﻿<#
   Runs every integration test, then restores the clean demo data of tenants a and b (tests create rows there to
   prove cross-tenant isolation; scripts/reset-demo-data.ps1 removes them). Load runs use tenant `loadtest` instead.
 #>

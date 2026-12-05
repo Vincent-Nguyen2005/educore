@@ -149,6 +149,11 @@ try
     Check(await Rejected(tenantA, $"UPDATE public.students SET \"TenantId\" = '{tenantB}' WHERE \"Id\" = '{aId}'"), "cross-tenant UPDATE rejected");
     var ownB = await InTenant(tenantB, async (c, tx) => await Scalar(c, tx, "SELECT count(*) FROM public.class_sections"));
     Check(ownB > 0, "B sees its own class sections (seeded demo data)");
+    Check(await Rejected(tenantA, $"INSERT INTO public.risk_rules (tenant_id) VALUES ('{tenantB}')"), "cross-tenant risk rule INSERT rejected");
+    Check(await Rejected(tenantA, $"UPDATE public.class_materials SET tenant_id = '{tenantB}'") || await InTenant(tenantA, async (c, tx) => await Scalar(c, tx, "SELECT count(*) FROM public.class_materials")) == 0,
+        "class material cannot be moved to another tenant");
+    Check(await InTenant(tenantA, async (c, tx) => await Scalar(c, tx, "SELECT count(*) FROM public.class_materials WHERE storage_path IS NOT NULL AND storage_path NOT LIKE tenant_id::text || '/%'")) == 0,
+        "material file paths are prefixed with their tenant id");
     Check(await Rejected(tenantA, $"INSERT INTO public.class_sections (tenant_id, id, course_id, semester_id, code, name) SELECT '{tenantB}', gen_random_uuid(), \"Id\", gen_random_uuid(), 'x', 'x' FROM public.courses LIMIT 1"), "cross-tenant class section INSERT rejected");
     Check(await Rejected(tenantA, "DELETE FROM public.admin_audit_log"), "admin audit log is append-only (DELETE denied)");
     Check(await Rejected(tenantA, "UPDATE public.admin_audit_log SET action = 'x'"), "admin audit log is append-only (UPDATE denied)");
@@ -184,7 +189,8 @@ finally
 static class TenantTables
 {
     // Every tenant-scoped table. New tables (012+) use snake_case tenant_id.
-    public static readonly string[] SnakeCase = ["admin_audit_log", "class_sections", "enrollments", "class_grades"];
+    public static readonly string[] SnakeCase = ["admin_audit_log", "class_sections", "enrollments", "class_grades",
+        "class_materials", "assignments", "assignment_submissions", "attendance_sessions", "attendance_records", "risk_rules"];
     public static readonly string[] All = ["app_users", "students", "courses", "lecturers", "semesters",
         "exams", "questions", "exam_attempts", "exam_submissions", "submission_receipts", "submission_outbox",
         "grading_formulas", "grading_audit", "grade_results", "tenant_plugins", "plugin_deliveries", "plugin_audit",

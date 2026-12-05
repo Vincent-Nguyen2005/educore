@@ -1,7 +1,8 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 
 type Session = { token: string; tenant: string; role: string; tenantId: string; studentId: string | null }
-type Question = { id: string; prompt: string }
+type Option = { key: string; text: string }
+type Question = { id: string; prompt: string; options?: Option[]; multiple?: boolean }
 type ExamView = {
   attempt: { id: string; status: string; answerRevision: number; answersJson: string }
   exam: { id: string; title: string; closesAt: string }
@@ -9,13 +10,13 @@ type ExamView = {
 }
 type Draft = { sequence: number; answers: Record<string, string>; idempotencyKey?: string; receiptId?: string }
 
-export default function StudentExam({ session, onLogout }: { session: Session; email: string; onLogout: () => void }) {
+export default function StudentExam({ session, onLogout, initialAttemptId, embedded }: { session: Session; email: string; onLogout: () => void; initialAttemptId?: string; embedded?: boolean }) {
   const pointerKey = `educore:last-attempt:${session.tenantId}:${session.studentId}`
   const initialPointer = (() => {
     try { return JSON.parse(localStorage.getItem(pointerKey) || 'null') as { examId: string; attemptId: string } | null }
     catch { return null }
   })()
-  const [attemptId, setAttemptId] = useState(() => initialPointer?.attemptId || '')
+  const [attemptId, setAttemptId] = useState(() => initialAttemptId || initialPointer?.attemptId || '')
   const [view, setView] = useState<ExamView | null>(null)
   const [draft, setDraft] = useState<Draft>({ sequence: 0, answers: {} })
   const [synced, setSynced] = useState(0)
@@ -23,7 +24,7 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [serverClosed, setServerClosed] = useState(false)
-  const [examId, setExamId] = useState(() => initialPointer?.examId || '')
+  const [examId, setExamId] = useState(() => initialAttemptId && initialAttemptId !== initialPointer?.attemptId ? '' : initialPointer?.examId || '')
   const key = `educore:exam:${session.tenantId}:${session.studentId}:${examId}:${attemptId}`
   const viewKey = `${key}:view`
   const headers = { 'Content-Type': 'application/json', 'X-Tenant-Slug': session.tenant, Authorization: `Bearer ${session.token}` }
@@ -56,6 +57,15 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
 
   async function openAttempt(event: FormEvent) {
     event.preventDefault()
+    await loadAttempt()
+  }
+
+  useEffect(() => {
+    if (initialAttemptId) void loadAttempt()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAttemptId])
+
+  async function loadAttempt() {
     setBusy(true); setError('')
     try {
       const response = await fetch(`/api/exam-attempts/${attemptId}`, { headers })
@@ -190,20 +200,37 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
   }
 
   const closed = view ? serverClosed || Date.now() > Date.parse(view.exam.closesAt) || view.attempt.status !== 'Open' : false
-  return <main className="content" style={{ maxWidth: 850, margin: 'auto' }}>
-    <header><div><p className="eyebrow">EDUCORE / {session.tenant.toUpperCase()}</p><h1>Bài thi của tôi</h1></div><button className="secondary" onClick={onLogout}>Đăng xuất</button></header>
-    <section className="panel">
+  const toggle = (question: Question, key: string, checked: boolean) => {
+    if (!question.multiple) return changeAnswer(question.id, key)
+    const current = new Set((draft.answers[question.id] || '').split(',').filter(Boolean))
+    if (checked) current.add(key); else current.delete(key)
+    changeAnswer(question.id, [...current].sort().join(','))
+  }
+  return <main className={embedded ? 'exam-embedded' : 'content'} style={embedded ? undefined : { maxWidth: 850, margin: 'auto' }}>
+    {!embedded && <header><div><p className="eyebrow">EDUCORE / {session.tenant.toUpperCase()}</p><h1>Bài thi của tôi</h1></div><button className="secondary" onClick={onLogout}>Đăng xuất</button></header>}
+    {!embedded && <section className="panel">
       <form className="inline-form" onSubmit={openAttempt}>
         <label>Mã lượt thi<input required value={attemptId} onChange={e => { setAttemptId(e.target.value.trim()); setView(null); setExamId(''); setDraft({ sequence: 0, answers: {} }); setSynced(0); setServerClosed(false) }} placeholder="Nhập mã lượt thi được cấp" /></label>
         <button className="primary" disabled={busy}>Mở bài thi</button>
       </form>
-    </section>
+    </section>}
     {error && <p className="message error" role="alert">{error}</p>}
     {status && <p className="message" role="status">{status}</p>}
     {view && <section className="panel">
       <h2>{view.exam.title}</h2><p>Hạn nộp: {new Date(view.exam.closesAt).toLocaleString('vi-VN')}</p>
       <p>Phiên bản trên thiết bị: {draft.sequence}; đã đồng bộ: {synced}</p>
-      {view.questions.map(question => <label key={question.id} style={{ display: 'block', marginBottom: 16 }}>
+      {view.questions.map((question, index) => question.options && question.options.length > 0
+        ? <fieldset key={question.id} className="mcq" data-testid="mcq">
+          <legend>Câu {index + 1}. {question.prompt} {question.multiple && <em>(chọn nhiều đáp án)</em>}</legend>
+          {question.options.map(option => {
+            const selected = (draft.answers[question.id] || '').split(',').includes(option.key)
+            return <label key={option.key} className={selected ? 'option selected' : 'option'}>
+              <input type={question.multiple ? 'checkbox' : 'radio'} name={question.id} value={option.key} checked={selected}
+                disabled={closed || !!draft.receiptId} onChange={e => toggle(question, option.key, e.target.checked)} />
+              <strong>{option.key}.</strong> {option.text}</label>
+          })}
+        </fieldset>
+        : <label key={question.id} style={{ display: 'block', marginBottom: 16 }}>
         {question.prompt}<textarea rows={3} disabled={closed || !!draft.receiptId} value={draft.answers[question.id] || ''}
           onChange={e => changeAnswer(question.id, e.target.value)} style={{ display: 'block', width: '100%' }} />
       </label>)}

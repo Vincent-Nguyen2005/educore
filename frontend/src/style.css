@@ -14,3 +14,18 @@
 .audit-detail pre.payload { margin: .4rem 0 0; padding: .5rem; max-width: 520px; overflow: auto; background: #f4f6fb; border-radius: 6px; font-size: .78rem; white-space: pre-wrap; }
 .plugin-state.state-enabled { color: #137a3a; }
 .plugin-state.state-disabled { color: #a35a00; }
+.mcq { border: 1px solid #e3e7ee; border-radius: 10px; padding: .8rem 1rem; margin: 0 0 14px; }
+.mcq legend { font-weight: 600; padding: 0 .3rem; }
+.mcq .option { display: flex; gap: .5rem; align-items: center; padding: .35rem .5rem; border-radius: 6px; cursor: pointer; }
+.mcq .option.selected { background: #e8f5ee; }
+.mcq .option input { width: auto; }
+.tabs { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.tabs button { border: 1px solid #d5dbe5; background: #fff; border-radius: 999px; padding: .35rem .9rem; cursor: pointer; }
+.tabs button.active { background: #14532d; color: #fff; border-color: #14532d; }
+.badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .78rem; background: #eef1f6; }
+.badge.ok { background: #e3f6ea; color: #137a3a; } .badge.warn { background: #fff3dc; color: #8a5300; } .badge.bad { background: #fde8e8; color: #a11; }
+.grade-input { width: 64px; padding: .2rem .3rem; }
+.risk-reasons li { margin: 0; }
+.qr-box { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; }
+.qr-box svg { background: #fff; padding: 8px; border: 1px solid #ddd; border-radius: 8px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }

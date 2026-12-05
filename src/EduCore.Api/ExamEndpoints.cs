@@ -13,29 +13,124 @@ public static class ExamEndpoints
 {
     public static void MapExamEndpoints(this WebApplication app)
     {
-        var admin = app.MapGroup("/api/exams").RequireAuthorization(p => p.RequireRole("TenantAdmin"));
-        admin.MapPost("/", async (CreateExam request, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
+        var admin = app.MapGroup("/api/exams").RequireAuthorization(p => p.RequireRole("TenantAdmin", "Lecturer"));
+        admin.MapGet("/", async (HttpContext http, TenantDbSession session, CancellationToken ct) =>
+            Results.Ok(await session.RunAsync(db =>
+                (from e in ManageableExams(db, http)
+                 orderby e.OpensAt descending
+                 select new
+                 {
+                     e.Id, e.Title, e.OpensAt, e.ClosesAt, e.DurationMinutes, e.Published, e.ClassId,
+                     classCode = db.ClassSections.Where(c => c.Id == e.ClassId).Select(c => c.Code).FirstOrDefault(),
+                     questions = db.Questions.Count(q => q.ExamId == e.Id),
+                     attempts = db.ExamAttempts.Count(a => a.ExamId == e.Id),
+                     submitted = db.ExamAttempts.Count(a => a.ExamId == e.Id && a.Status == "Submitted")
+                 }).Take(200).ToListAsync(ct), ct)));
+        admin.MapPost("/", async (CreateExam request, HttpContext http, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200 || request.ClosesAt <= request.OpensAt)
-                return Results.BadRequest();
-            var exam = new Exam { TenantId = tenant.TenantId, Id = Guid.NewGuid(), Title = request.Title.Trim(), OpensAt = request.OpensAt, ClosesAt = request.ClosesAt };
-            await session.RunAsync(async db => { db.Exams.Add(exam); await db.SaveChangesAsync(ct); return true; }, ct);
-            return Results.Created($"/api/exams/{exam.Id}", exam);
+            if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200 || request.ClosesAt <= request.OpensAt ||
+                request.DurationMinutes is < 1 or > 600) return Results.BadRequest();
+            if (request.ClassId is null && !http.User.IsInRole("TenantAdmin")) return Results.BadRequest();
+            var exam = new Exam { TenantId = tenant.TenantId, Id = Guid.NewGuid(), Title = request.Title.Trim(), OpensAt = request.OpensAt, ClosesAt = request.ClosesAt,
+                ClassId = request.ClassId, DurationMinutes = request.DurationMinutes ?? 60, Published = request.Published ?? request.ClassId is null };
+            var ok = await session.RunAsync(async db =>
+            {
+                if (request.ClassId is Guid classId && !await ClassAccess.CanManage(db, http, classId, ct)) return false;
+                db.Exams.Add(exam);
+                if (AdminAudit.UserId(http.User) is Guid actor)
+                    AdminAudit.Add(db, tenant.TenantId, actor, "exam.create", $"exam:{exam.Title}", new { exam.Id, exam.Title, exam.ClassId, exam.OpensAt, exam.ClosesAt, exam.DurationMinutes, exam.Published });
+                await db.SaveChangesAsync(ct);
+                AdminAudit.Expose(http, db.AdminAuditLog.Local.LastOrDefault());
+                return true;
+            }, ct);
+            return ok ? Results.Created($"/api/exams/{exam.Id}", exam) : Results.NotFound();
         });
-        admin.MapPost("/{examId:guid}/questions", async (Guid examId, CreateQuestion request, TenantContext tenant, TenantDbSession session, RedisExamCache cache, CancellationToken ct) =>
+        admin.MapGet("/{examId:guid}", async (Guid examId, HttpContext http, TenantDbSession session, CancellationToken ct) =>
+        {
+            var result = await session.RunAsync(async db =>
+            {
+                var exam = await ManageableExams(db, http).AsNoTracking().SingleOrDefaultAsync(x => x.Id == examId, ct);
+                if (exam is null) return null;
+                var questions = await db.Questions.AsNoTracking().Where(q => q.ExamId == examId).OrderBy(q => q.Id).ToListAsync(ct);
+                return new { exam, questions = questions.Select(q => new { q.Id, q.Prompt, options = JsonSerializer.Deserialize<JsonElement>(q.Options), q.CorrectAnswer, q.Multiple, q.Points }) };
+            }, ct);
+            return result is null ? Results.NotFound() : Results.Ok(result);
+        });
+        admin.MapPost("/{examId:guid}/questions", async (Guid examId, CreateQuestion request, HttpContext http, TenantContext tenant, TenantDbSession session, RedisExamCache cache, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Prompt) || request.Prompt.Length > 2000) return Results.BadRequest();
+            string options = "[]"; string? correct = null;
+            if (request.Options is { Length: > 0 })
+            {
+                if (request.Options.Length is < 2 or > 8 || request.Options.Any(o => string.IsNullOrWhiteSpace(o) || o.Length > 300)) return Results.BadRequest();
+                var keys = request.Options.Select((_, i) => ((char)('A' + i)).ToString()).ToArray();
+                correct = ExamGrader.Normalize(request.CorrectAnswer);
+                if (correct.Length == 0 || correct.Split(',').Any(k => !keys.Contains(k))) return Results.BadRequest();
+                options = JsonSerializer.Serialize(request.Options.Select((text, i) => new { key = keys[i], text = text.Trim() }));
+            }
+            if (request.Points is <= 0 or > 100) return Results.BadRequest();
             var question = await session.RunAsync(async db =>
             {
-                if (!await db.Exams.AnyAsync(x => x.Id == examId, ct)) return null;
-                var item = new Question { TenantId = tenant.TenantId, Id = Guid.NewGuid(), ExamId = examId, Prompt = request.Prompt.Trim() };
-                db.Questions.Add(item); await db.SaveChangesAsync(ct); return item;
+                var exam = await ManageableExams(db, http).SingleOrDefaultAsync(x => x.Id == examId, ct);
+                if (exam is null) return null;
+                var item = new Question { TenantId = tenant.TenantId, Id = Guid.NewGuid(), ExamId = examId, Prompt = request.Prompt.Trim(),
+                    Options = options, CorrectAnswer = correct, Multiple = correct?.Contains(',') == true, Points = request.Points ?? 1 };
+                db.Questions.Add(item);
+                if (AdminAudit.UserId(http.User) is Guid actor)
+                    AdminAudit.Add(db, tenant.TenantId, actor, "exam.question.add", $"exam:{exam.Title}", new { examId, questionId = item.Id, summary = item.Prompt.Length > 80 ? item.Prompt[..80] + "…" : item.Prompt });
+                await db.SaveChangesAsync(ct);
+                AdminAudit.Expose(http, db.AdminAuditLog.Local.LastOrDefault());
+                return item;
             }, ct);
             if (question is null) return Results.NotFound();
             await cache.InvalidateAsync(tenant.TenantId, examId);
             return Results.Created($"/api/exams/{examId}/questions/{question.Id}", question);
         });
-        admin.MapPost("/{examId:guid}/attempts", async (Guid examId, CreateAttempt request, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
+        // Publishing makes the exam visible to the class and opens an attempt for every enrolled student.
+        admin.MapPost("/{examId:guid}/publish", async (Guid examId, HttpContext http, TenantContext tenant, TenantDbSession session, RedisExamCache cache, CancellationToken ct) =>
+        {
+            if (AdminAudit.UserId(http.User) is not Guid actor) return Results.BadRequest();
+            var result = await session.RunAsync(async db =>
+            {
+                var exam = await ManageableExams(db, http).SingleOrDefaultAsync(x => x.Id == examId, ct);
+                if (exam is null) return (Code: 404, Attempts: 0);
+                if (!await db.Questions.AnyAsync(q => q.ExamId == examId, ct)) return (Code: 409, Attempts: 0);
+                exam.Published = true;
+                var created = 0;
+                if (exam.ClassId is Guid classId)
+                {
+                    var enrolled = await db.Enrollments.Where(e => e.ClassId == classId).Select(e => e.StudentId).ToListAsync(ct);
+                    var existing = await db.ExamAttempts.Where(a => a.ExamId == examId).Select(a => a.StudentId).ToListAsync(ct);
+                    foreach (var sid in enrolled.Except(existing))
+                    {
+                        db.ExamAttempts.Add(new ExamAttempt { TenantId = tenant.TenantId, Id = Guid.NewGuid(), ExamId = examId, StudentId = sid });
+                        created++;
+                    }
+                }
+                AdminAudit.Add(db, tenant.TenantId, actor, "exam.publish", $"exam:{exam.Title}", new { examId, attemptsCreated = created, summary = $"{exam.Title} · mở {created} lượt thi" });
+                await db.SaveChangesAsync(ct);
+                AdminAudit.Expose(http, db.AdminAuditLog.Local.LastOrDefault());
+                return (Code: 200, Attempts: created);
+            }, ct);
+            await cache.InvalidateAsync(tenant.TenantId, examId);
+            return result.Code switch { 200 => Results.Ok(new { examId, published = true, attemptsCreated = result.Attempts }), 409 => Results.Conflict(new { error = "Bài thi chưa có câu hỏi" }), _ => Results.NotFound() };
+        });
+        admin.MapGet("/{examId:guid}/results", async (Guid examId, HttpContext http, TenantDbSession session, CancellationToken ct) =>
+        {
+            var rows = await session.RunAsync(async db =>
+                !await ManageableExams(db, http).AnyAsync(x => x.Id == examId, ct) ? null :
+                await (from a in db.ExamAttempts join st in db.Students on a.StudentId equals st.Id
+                       where a.ExamId == examId orderby st.StudentNumber
+                       select new
+                       {
+                           attemptId = a.Id, st.StudentNumber, st.FullName, a.Status,
+                           score = db.ExamSubmissions.Where(s => s.AttemptId == a.Id).Select(s => s.Score).FirstOrDefault(),
+                           maxScore = db.ExamSubmissions.Where(s => s.AttemptId == a.Id).Select(s => s.MaxScore).FirstOrDefault(),
+                           receivedAt = db.ExamSubmissions.Where(s => s.AttemptId == a.Id).Select(s => (DateTimeOffset?)s.ReceivedAt).FirstOrDefault()
+                       }).ToListAsync(ct), ct);
+            return rows is null ? Results.NotFound() : Results.Ok(rows);
+        });
+        admin.MapPost("/{examId:guid}/attempts", [Microsoft.AspNetCore.Authorization.Authorize(Roles = "TenantAdmin")] async (Guid examId, CreateAttempt request, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
         {
             var attempt = await session.RunAsync(async db =>
             {
@@ -89,7 +184,8 @@ public static class ExamEndpoints
                 result.attempt.AnswerRevision = d.Revision;
                 result.attempt.AnswersJson = d.Answers;
             }
-            return Results.Ok(new { result.attempt, result.exam, questions });
+            // Students never receive the answer key.
+            return Results.Ok(new { result.attempt, result.exam, questions = questions.Select(q => new { q.Id, q.Prompt, options = JsonSerializer.Deserialize<JsonElement>(q.Options), q.Multiple, q.Points }) });
         });
         student.MapPut("/{attemptId:guid}/answers", async (Guid attemptId, SaveAnswers request, HttpContext http, TenantContext tenant, TenantDbSession session, AutosaveStore store, CancellationToken ct) =>
         {
@@ -195,6 +291,43 @@ public static class ExamEndpoints
         });
     }
 
+    private static IQueryable<Exam> ManageableExams(EduCoreDbContext db, HttpContext http) =>
+        http.User.IsInRole("TenantAdmin") ? db.Exams : db.Exams.Where(e => ClassAccess.Manageable(db, http).Any(c => c.Id == e.ClassId));
+
+    /// <summary>Published exams of the student's classes; an attempt is opened on first view if the student enrolled after publishing.</summary>
+    public static void MapStudentExams(this WebApplication app) =>
+        app.MapGet("/api/my/exams", async (HttpContext http, TenantContext tenant, TenantDbSession session, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var studentId = StudentId(http);
+            if (studentId is null) return Results.Forbid();
+            var now = DateTimeOffset.UtcNow;
+            return Results.Ok(await session.RunAsync(async db =>
+            {
+                var exams = await (from e in db.Exams join en in db.Enrollments on e.ClassId equals en.ClassId
+                                   join c in db.ClassSections on e.ClassId equals c.Id
+                                   where en.StudentId == studentId && e.Published orderby e.ClosesAt
+                                   select new { e.Id, e.Title, e.OpensAt, e.ClosesAt, e.DurationMinutes, classCode = c.Code }).ToListAsync(ct);
+                var ids = exams.Select(e => e.Id).ToList();
+                var attempts = await db.ExamAttempts.Where(a => a.StudentId == studentId && ids.Contains(a.ExamId)).ToDictionaryAsync(a => a.ExamId, ct);
+                foreach (var e in exams.Where(e => !attempts.ContainsKey(e.Id) && e.OpensAt <= now && e.ClosesAt > now))
+                {
+                    var attempt = new ExamAttempt { TenantId = tenant.TenantId, Id = Guid.NewGuid(), ExamId = e.Id, StudentId = studentId.Value };
+                    db.ExamAttempts.Add(attempt); attempts[e.Id] = attempt;
+                }
+                await db.SaveChangesAsync(ct);
+                var attemptIds = attempts.Values.Select(a => a.Id).ToList();
+                var scores = await db.ExamSubmissions.Where(s => attemptIds.Contains(s.AttemptId)).ToDictionaryAsync(s => s.AttemptId, s => new { s.Score, s.MaxScore, s.Status }, ct);
+                return exams.Select(e =>
+                {
+                    var a = attempts.GetValueOrDefault(e.Id);
+                    var sc = a is null ? null : scores.GetValueOrDefault(a.Id);
+                    return new { examId = e.Id, e.Title, e.classCode, e.OpensAt, e.ClosesAt, e.DurationMinutes, attemptId = a?.Id, status = a?.Status,
+                        open = e.OpensAt <= now && e.ClosesAt > now, score = sc?.Score, maxScore = sc?.MaxScore, graded = sc?.Status == "Processed" };
+                }).ToList();
+            }, ct));
+        }).RequireAuthorization(p => p.RequireRole("Student"));
+
     // Ambiguous ACK recovery: after a timeout or lost connection the client looks up its own receipt by the
     // Idempotency-Key it sent. RLS scopes the query to the token's tenant; the student filter scopes it to the caller.
     public static void MapReceiptLookup(this WebApplication app) =>
@@ -241,8 +374,8 @@ public static class ExamEndpoints
     private static Guid? StudentId(HttpContext http) => Guid.TryParse(http.User.FindFirstValue("student_id"), out var id) ? id : null;
 }
 
-public sealed record CreateExam(string Title, DateTimeOffset OpensAt, DateTimeOffset ClosesAt);
-public sealed record CreateQuestion(string Prompt);
+public sealed record CreateExam(string Title, DateTimeOffset OpensAt, DateTimeOffset ClosesAt, Guid? ClassId = null, int? DurationMinutes = null, bool? Published = null);
+public sealed record CreateQuestion(string Prompt, string[]? Options = null, string? CorrectAnswer = null, decimal? Points = null);
 public sealed record CreateAttempt(Guid StudentId);
 public sealed record CreateStudentAccount(Guid StudentId, string Email, string Password);
 public sealed record SubmitExam(Guid IdempotencyKey, JsonElement Answers);

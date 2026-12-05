@@ -151,6 +151,16 @@ public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog 
                             {
                                 submission.Status = "Processed";
                                 receipt.Status = "Processed";
+                                // Auto-grade multiple-choice questions in the same transaction that marks the receipt processed.
+                                var examId = await db.ExamAttempts.Where(a => a.Id == submission.AttemptId).Select(a => a.ExamId).SingleAsync();
+                                var key = await db.Questions.AsNoTracking().Where(q => q.ExamId == examId && q.CorrectAnswer != null)
+                                    .Select(q => new { q.Id, q.CorrectAnswer, q.Points }).ToListAsync();
+                                if (key.Count > 0)
+                                {
+                                    var given = JsonSerializer.Deserialize<Dictionary<Guid, string>>(submission.AnswersJson) ?? [];
+                                    var (score, max) = EduCore.Domain.ExamGrader.Grade(given, key.Select(q => (q.Id, q.CorrectAnswer, q.Points)));
+                                    submission.Score = score; submission.MaxScore = max;
+                                }
                                 var plugins = await db.TenantPlugins.AsNoTracking()
                                     .Where(x => x.State == "Enabled" && db.PluginCatalog.Any(c =>
                                         c.Id == x.PluginId && c.Approved && c.EndpointKey == "notification" && c.ExtensionPoint == "submission.accepted"))

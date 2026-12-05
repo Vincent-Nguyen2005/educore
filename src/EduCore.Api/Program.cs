@@ -72,6 +72,9 @@ builder.Services.AddSingleton<ExamWindowMonitor>();
 if (!builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService(sp => sp.GetRequiredService<ExamWindowMonitor>());
 builder.Services.AddHostedService<SubmissionMetricsReporter>();
 builder.Services.AddHttpClient();
+builder.Services.AddSingleton<PlagiarismQueue>();
+if (builder.Configuration.GetValue<bool>("WorkerOnly") && !string.IsNullOrWhiteSpace(builder.Configuration["Plagiarism:Uri"]))
+    builder.Services.AddHostedService<PlagiarismWorker>();
 if (!string.IsNullOrWhiteSpace(builder.Configuration["Plugin:Notification:Uri"])) builder.Services.AddHostedService<PluginDispatchWorker>();
 if (builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService<SubmissionWorker>();
 else if (!builder.Configuration.GetValue<bool>("DisablePublisher") && !string.IsNullOrWhiteSpace(builder.Configuration["RabbitMq:Uri"]))
@@ -108,6 +111,8 @@ app.MapGradingEndpoints();
 app.MapPluginEndpoints();
 app.MapAdminDashboardEndpoints();
 app.MapAdminAuditEndpoints();
+app.MapLearningEndpoints();
+app.MapStudentExams();
 
 app.MapPost("/api/auth/login", async (LoginRequest request, HttpContext http, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
 {

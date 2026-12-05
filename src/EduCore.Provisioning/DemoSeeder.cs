@@ -108,6 +108,8 @@ public static class DemoSeeder
     // Order respects foreign keys. Every statement is unqualified: FORCE RLS limits it to the current tenant.
     internal static readonly string[] ClearStatements =
     [
+        "DELETE FROM public.class_materials", "DELETE FROM public.assignment_submissions", "DELETE FROM public.assignments",
+        "DELETE FROM public.attendance_records", "DELETE FROM public.attendance_sessions", "DELETE FROM public.risk_rules",
         "DELETE FROM public.plugin_deliveries", "DELETE FROM public.plugin_audit", "DELETE FROM public.tenant_plugins",
         "DELETE FROM public.submission_outbox", "DELETE FROM public.submission_receipts", "DELETE FROM public.exam_submissions",
         "DELETE FROM public.exam_attempts", "DELETE FROM public.questions", "DELETE FROM public.exams",
@@ -127,7 +129,7 @@ public static class DemoSeeder
     }
 
     private static string StudentName(int i, int seed) =>
-        $"{FamilyNames[(i * 7 + seed) % FamilyNames.Length]} {MiddleNames[(i * 5 + seed) % MiddleNames.Length]} {GivenNames[(i * 11 + seed) % GivenNames.Length]}";
+        $"{FamilyNames[(i * 7 + seed) % FamilyNames.Length]} {MiddleNames[(i * 5 + seed) % MiddleNames.Length]} {GivenNames[(i * 13 + seed) % GivenNames.Length]}";
 
     private static async Task<string> Seed(NpgsqlConnection db, NpgsqlTransaction tx, TenantPlan plan, Guid t, string lecturerPassword, string studentPassword)
     {
@@ -235,8 +237,57 @@ public static class DemoSeeder
     }
 
     // Feature tables added after 012 (materials, assignments, attendance, risk rules).
-    private static Task SeedExtensions(NpgsqlConnection db, NpgsqlTransaction tx, TenantPlan plan, Guid t, Guid[] classIds, List<Guid> studentIds, List<Guid> lecturerIds, DateTimeOffset now, Random random)
-        => Task.CompletedTask;
+    private static async Task SeedExtensions(NpgsqlConnection db, NpgsqlTransaction tx, TenantPlan plan, Guid t, Guid[] classIds, List<Guid> studentIds, List<Guid> lecturerIds, DateTimeOffset now, Random random)
+    {
+        var creator = await Scalar(db, tx, "SELECT \"Id\" FROM public.app_users WHERE \"Role\" = 'Lecturer' ORDER BY \"Email\" LIMIT 1");
+        var actor = creator is Guid g ? g : Guid.Empty;
+        // Materials: links/videos (uploads are exercised by the tests and the UI).
+        foreach (var (c, title, kind, url) in new[]
+        {
+            (0, $"Đề cương học phần {plan.Courses[0].Code}", "pdf", $"https://lms.{plan.Slug}.edu.vn/files/{plan.Courses[0].Code}-de-cuong.pdf"),
+            (0, "Video bài giảng tuần 1", "video", $"https://video.{plan.Slug}.edu.vn/{plan.Courses[0].Code}/tuan-01"),
+            (0, "Tài liệu tham khảo", "link", $"https://thuvien.{plan.Slug}.edu.vn/{plan.Courses[0].Code}"),
+            (1, $"Slide chương 1 – {plan.Courses[1].Title}", "pdf", $"https://lms.{plan.Slug}.edu.vn/files/{plan.Courses[1].Code}-chuong-1.pdf"),
+        })
+            await Exec(db, tx, "INSERT INTO public.class_materials (tenant_id,id,class_id,title,kind,url,created_by) VALUES (@t,gen_random_uuid(),@c,@ti,@k,@u,@by)",
+                ("t", t), ("c", classIds[c]), ("ti", title), ("k", kind), ("u", url), ("by", actor));
+        // Assignments in class 1: two past due, one open. Weak students skip work (feeds the at-risk rules).
+        var assignments = new[] { ("Bài tập 1", -14), ("Bài tập 2", -3), ("Bài tập 3 (đồ án nhỏ)", 7) };
+        for (var a = 0; a < assignments.Length; a++)
+        {
+            var id = Guid.NewGuid();
+            await Exec(db, tx, "INSERT INTO public.assignments (tenant_id,id,class_id,title,description,due_at,created_by) VALUES (@t,@id,@c,@ti,@d,@due,@by)",
+                ("t", t), ("id", id), ("c", classIds[0]), ("ti", $"{assignments[a].Item1} – {plan.Courses[0].Title}"),
+                ("d", "Nộp bài làm dạng văn bản; hệ thống tự kiểm tra đạo văn."), ("due", now.AddDays(assignments[a].Item2)), ("by", actor));
+            if (assignments[a].Item2 > 0) continue;
+            for (var i = 0; i < studentIds.Count; i++)
+            {
+                if (i % 9 == 4 || (a == 0 && i % 7 == 6) || (a == 1 && (i % 5 == 3 || i % 7 == 6))) continue;
+                await Exec(db, tx, "INSERT INTO public.assignment_submissions (tenant_id,id,assignment_id,student_id,content,submitted_at,plagiarism_status,similarity,plagiarism_attempts,checked_at) VALUES (@t,gen_random_uuid(),@a,@s,@body,@at,'Done',@sim,1,@at)",
+                    ("t", t), ("a", id), ("s", studentIds[i]), ("body", $"Bài làm của sinh viên {i + 1}: trình bày lời giải và ví dụ minh họa."),
+                    ("at", now.AddDays(assignments[a].Item2 - 1)), ("sim", Math.Round((decimal)(3 + random.NextDouble() * 37), 1)));
+            }
+        }
+        // Six past attendance sessions in class 1 (normally created by the QR attendance plugin).
+        for (var w = 6; w >= 1; w--)
+        {
+            var sid = Guid.NewGuid();
+            var opened = now.AddDays(-7 * w);
+            await Exec(db, tx, "INSERT INTO public.attendance_sessions (tenant_id,id,class_id,opened_by,opened_at,expires_at) VALUES (@t,@id,@c,@by,@o,@e)",
+                ("t", t), ("id", sid), ("c", classIds[0]), ("by", actor), ("o", opened), ("e", opened.AddSeconds(60)));
+            for (var i = 0; i < studentIds.Count; i++)
+                if (random.NextDouble() < (i % 9 == 4 ? 0.5 : i % 11 == 7 ? 0.6 : 0.97))
+                    await Exec(db, tx, "INSERT INTO public.attendance_records (tenant_id,session_id,student_id,checked_at) VALUES (@t,@s,@st,@at)",
+                        ("t", t), ("s", sid), ("st", studentIds[i]), ("at", opened.AddSeconds(20)));
+        }
+        await Exec(db, tx, "INSERT INTO public.risk_rules (tenant_id) VALUES (@t)", ("t", t));
+    }
+
+    private static async Task<object?> Scalar(NpgsqlConnection db, NpgsqlTransaction tx, string sql)
+    {
+        await using var cmd = new NpgsqlCommand(sql, db, tx);
+        return await cmd.ExecuteScalarAsync();
+    }
 
     private static async Task<List<(Guid Id, Q Question)>> InsertQuestions(NpgsqlConnection db, NpgsqlTransaction tx, Guid t, Guid examId, Q[] questions)
     {

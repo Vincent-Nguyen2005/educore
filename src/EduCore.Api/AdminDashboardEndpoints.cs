@@ -27,6 +27,7 @@ public static class AdminDashboardEndpoints
                 openAttempts = await db.ExamAttempts.AsNoTracking().CountAsync(x => x.Status == "Open" &&
                     db.Exams.Any(e => e.Id == x.ExamId && e.OpensAt <= now && e.ClosesAt > now), ct),
                 submissionsToday = await db.ExamSubmissions.AsNoTracking().CountAsync(x => x.ReceivedAt >= today, ct),
+                riskStudents = (await RiskService.EvaluateAsync(db, db.ClassSections, await RiskService.RuleAsync(db, ct), ct)).Select(x => x.StudentId).Distinct().Count(),
                 receiptsPending = await db.SubmissionReceipts.AsNoTracking().CountAsync(x => x.Status == "Accepted", ct),
                 receiptsProcessed = await db.SubmissionReceipts.AsNoTracking().CountAsync(x => x.Status == "Processed", ct),
                 recentReceipts = await db.SubmissionReceipts.AsNoTracking()

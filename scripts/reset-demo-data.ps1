@@ -1,4 +1,4 @@
-<#
+﻿<#
   Idempotent demo reset for tenants a and b (Vietnamese sample data), plus the isolated load-test tenants.
   - Applies pending migrations, provisions tenants `loadtest` / `loadtest2` (load and noisy-neighbour runs write there).
   - Deletes all tenant data of a and b except TenantAdmin accounts and the append-only admin audit trail,
