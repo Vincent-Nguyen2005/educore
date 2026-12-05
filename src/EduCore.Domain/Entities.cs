@@ -56,6 +56,9 @@ public sealed class Exam
     public required string Title { get; set; }
     public DateTimeOffset OpensAt { get; set; }
     public DateTimeOffset ClosesAt { get; set; }
+    public Guid? ClassId { get; set; }
+    public int DurationMinutes { get; set; } = 60;
+    public bool Published { get; set; } = true;
 }
 
 public sealed class Question
@@ -64,6 +67,10 @@ public sealed class Question
     public Guid Id { get; set; }
     public Guid ExamId { get; set; }
     public required string Prompt { get; set; }
+    public string Options { get; set; } = "[]";
+    public string? CorrectAnswer { get; set; }
+    public bool Multiple { get; set; }
+    public decimal Points { get; set; } = 1;
 }
 
 public sealed class ExamAttempt
@@ -88,6 +95,8 @@ public sealed class ExamSubmission
     public required string AnswersJson { get; set; }
     public string Status { get; set; } = "Pending";
     public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
+    public decimal? Score { get; set; }
+    public decimal? MaxScore { get; set; }
 }
 
 public sealed class SubmissionReceipt
@@ -193,4 +202,35 @@ public sealed class AdminAuditLog
     public required string Target { get; set; }
     public string PayloadJson { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class ClassSection
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; }
+    public Guid CourseId { get; set; }
+    public Guid SemesterId { get; set; }
+    public Guid? LecturerId { get; set; }
+    public required string Code { get; set; }
+    public required string Name { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class Enrollment
+{
+    public Guid TenantId { get; set; }
+    public Guid ClassId { get; set; }
+    public Guid StudentId { get; set; }
+    public DateTimeOffset EnrolledAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class ClassGrade
+{
+    public Guid TenantId { get; set; }
+    public Guid ClassId { get; set; }
+    public Guid StudentId { get; set; }
+    public decimal? Attendance { get; set; }
+    public decimal? Midterm { get; set; }
+    public decimal? Final { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

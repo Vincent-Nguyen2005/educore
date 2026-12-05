@@ -22,17 +22,13 @@ try {
   await page.getByRole('button', { name: 'Đăng nhập' }).click()
   await page.getByText('Dữ liệu trực tiếp từ PostgreSQL').waitFor()
   await page.getByRole('heading', { name: 'Mục tiêu: 8.000 lượt nộp trong 5 giây' }).waitFor()
-  await page.locator('.load-bars progress').first().waitFor()
-  const demoText = await page.locator('.load-demo').textContent()
-  if (!demoText.includes('Lần chạy:') || !demoText.includes('HTTP 202 được xác nhận')) {
-    throw new Error('Measured load demo is missing from admin page')
-  }
+  // Load runs now write to the isolated `loadtest` tenant; tenant a shows its own (normally empty) panel only.
   const demoResponse = await page.request.get(`${base}/api/admin/load-demo`, {
     headers: { 'X-Tenant-Slug': 'a', Authorization: `Bearer ${token}` },
   })
   if (!demoResponse.ok()) throw new Error(`Admin load demo API failed: ${demoResponse.status()}`)
   const demo = await demoResponse.json()
-  if (demo.tenant !== 'a' || !demo.run || !demoText.includes(demo.run)) throw new Error('Admin page does not show the measured tenant run')
+  if (demo.available !== false && demo.tenant !== 'a') throw new Error('Load demo panel leaked another tenant run')
   const crossTenantDemo = await page.request.get(`${base}/api/admin/load-demo`, {
     headers: { 'X-Tenant-Slug': 'b', Authorization: `Bearer ${token}` },
   })
@@ -42,6 +38,16 @@ try {
   const count = page.locator('.live-stats article').first().locator('strong')
   await count.waitFor()
   const before = Number((await count.textContent()).replace(/[^0-9]/g, ''))
+  const cardValues = Object.fromEntries(await page.locator('.live-stats article').evaluateAll(items =>
+    items.map(item => [item.querySelector('p').textContent.trim(), Number(item.querySelector('strong').textContent.replace(/[^0-9]/g, ''))])))
+  if (process.env.EDUCORE_EXPECT_SEED === '1') {
+    const expected = { 'Sinh viên': 30, 'Giảng viên': 3, 'Học phần': 3, 'Lớp học phần': 2, 'Bài thi đang mở': 1, 'Lượt thi chưa nộp': 30 }
+    for (const [label, value] of Object.entries(expected))
+      if (cardValues[label] !== value) throw new Error(`Dashboard card ${label}=${cardValues[label]} does not match seed ${value}`)
+  }
+  const shots = process.env.EDUCORE_SCREENSHOT_DIR
+  const shot = async name => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }) }
+  await shot('01-tong-quan')
   const created = await page.request.post(`${base}/api/students/`, {
     headers: { 'X-Tenant-Slug': 'a', Authorization: `Bearer ${token}` },
     data: { studentNumber: `LIVE-${crypto.randomUUID().slice(0, 12)}`, fullName: 'Dashboard polling check' },
@@ -59,6 +65,13 @@ try {
   const headerText = await header.textContent()
   if (!headerText.includes(email.toLowerCase()) || !headerText.includes('Vai trò: TenantAdmin') || !headerText.includes('[A]') || !/Token còn \d\d:\d\d/.test(headerText))
     throw new Error(`Session header is incomplete: ${headerText}`)
+  for (const [label, name] of [['Sinh viên', '02-sinh-vien'], ['Giảng viên', '03-giang-vien'], ['Học phần', '04-hoc-phan'], ['Học kỳ', '05-hoc-ky'], ['Plugin', '07-plugin']]) {
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await page.locator('table').first().waitFor()
+    await page.waitForTimeout(400)
+    await shot(name)
+  }
+  await page.getByRole('button', { name: 'Tổng quan', exact: true }).click()
   // Isolation check button: token A + header B must be blocked.
   await page.getByRole('button', { name: 'Kiểm tra cách ly' }).click()
   await page.locator('[data-testid="isolation-result"].pass').waitFor()
@@ -67,6 +80,7 @@ try {
   await page.getByRole('button', { name: 'Tính thử' }).click()
   const total = await page.getByTestId('preview-total').textContent()
   if (!total.includes('8,2')) throw new Error(`Tenant A preview mismatch: ${total}`)
+  await shot('06-cong-thuc-diem')
   // Audit page refreshes by itself and shows the student update made through the API.
   await page.getByRole('button', { name: 'Nhật ký thao tác' }).click()
   await page.locator('.audit-table').waitFor()
@@ -79,13 +93,15 @@ try {
   const auditStart = Date.now()
   await page.locator('.audit-table tbody tr td:first-child', { hasText: new RegExp(`^${auditId}$`) }).waitFor({ timeout: 7000 })
   const auditSeconds = (Date.now() - auditStart) / 1000
+  await page.locator('.audit-detail summary').first().click()
+  await shot('08-nhat-ky')
   if (process.env.EDUCORE_DASHBOARD_SCREENSHOT) {
     await page.screenshot({ path: process.env.EDUCORE_DASHBOARD_SCREENSHOT, fullPage: true })
   }
   if (process.env.EDUCORE_DASHBOARD_PANEL_SCREENSHOT) {
     await page.locator('.load-demo').screenshot({ path: process.env.EDUCORE_DASHBOARD_PANEL_SCREENSHOT })
   }
-  console.log(JSON.stringify({ adminPage: true, autoRefresh: true, before, after: before + 1, tenant: 'a', loadRun: demo.run, loadCount: demo.count, crossTenant: 403, anonymous: 401,
+  console.log(JSON.stringify({ adminPage: true, autoRefresh: true, before, after: before + 1, tenant: 'a', seedCards: cardValues, crossTenant: 403, anonymous: 401,
     sessionHeader: true, isolationButton: 'ĐẠT', gradingPreviewA: total.trim(), auditRowVisibleSeconds: auditSeconds, auditId }))
 } finally {
   try {

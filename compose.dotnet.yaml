@@ -30,6 +30,7 @@ services:
       DisablePublisher: "true"
       SubmissionAdmission__DefaultPermitLimit: ${SUBMIT_PERMITS:-56}
       SubmissionAdmission__Tenants__b__PermitLimit: ${SUBMIT_PERMITS_B:-16}
+      SubmissionAdmission__Tenants__loadtest2__PermitLimit: ${SUBMIT_PERMITS_B:-16}
       SubmissionAdmission__GlobalPermitLimit: ${SUBMIT_GLOBAL_PERMITS:-56}
       ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=${API_DB_POOL:-60};Minimum Pool Size=${API_DB_POOL_MIN:-20}
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672

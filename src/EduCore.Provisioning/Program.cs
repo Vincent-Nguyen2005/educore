@@ -2,6 +2,11 @@ using System.Text.RegularExpressions;
 using EduCore.Api;
 using Npgsql;
 
+if (args.Length >= 1 && args[0] == "--reset-demo")
+{
+    await DemoSeeder.RunAsync(args.Skip(1).ToArray());
+    return;
+}
 if (args.Length != 2 || !Regex.IsMatch(args[0], "^[a-z][a-z0-9-]{0,30}$") ||
     !Regex.IsMatch(args[1], "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))
     throw new ArgumentException("Usage: EduCore.Provisioning <slug> <admin-email>");

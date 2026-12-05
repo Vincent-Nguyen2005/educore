@@ -4,7 +4,7 @@ import { apiFetch } from './http'
 type Session = { token: string; tenant: string; tenantId: string }
 type Receipt = { id: string; status: string; receivedAt: string }
 type Snapshot = {
-  tenantId: string; generatedAt: string; students: number; courses: number; exams: number
+  tenantId: string; generatedAt: string; students: number; courses: number; lecturers: number; classes: number; exams: number
   activeExams: number; openAttempts: number; submissionsToday: number
   receiptsPending: number; receiptsProcessed: number; recentReceipts: Receipt[]
 }
@@ -65,7 +65,7 @@ export default function LiveDashboard({ session }: { session: Session }) {
   }, [session])
 
   const cards = snapshot ? [
-    ['Sinh viên', snapshot.students], ['Học phần', snapshot.courses],
+    ['Sinh viên', snapshot.students], ['Giảng viên', snapshot.lecturers], ['Học phần', snapshot.courses], ['Lớp học phần', snapshot.classes],
     ['Bài thi đang mở', snapshot.activeExams], ['Lượt thi chưa nộp', snapshot.openAttempts],
     ['Bài nộp hôm nay (UTC)', snapshot.submissionsToday],
     ['Biên nhận đang xử lý', snapshot.receiptsPending], ['Biên nhận đã xử lý', snapshot.receiptsProcessed],

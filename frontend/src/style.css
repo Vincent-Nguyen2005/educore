@@ -9,3 +9,8 @@
 .panel-heading{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;justify-content:space-between}.audit-table code.payload{display:inline-block;max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .try-score{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}.score{font-size:1.15rem}
 .isolation-result{padding:6px 12px;border-radius:8px;font-weight:700;color:#fff}.isolation-result.pass{background:#1f7a4a}.isolation-result.fail{background:#b42318}
+.audit-detail summary { cursor: pointer; list-style: disclosure-closed; }
+.audit-detail[open] summary { list-style: disclosure-open; font-weight: 600; }
+.audit-detail pre.payload { margin: .4rem 0 0; padding: .5rem; max-width: 520px; overflow: auto; background: #f4f6fb; border-radius: 6px; font-size: .78rem; white-space: pre-wrap; }
+.plugin-state.state-enabled { color: #137a3a; }
+.plugin-state.state-disabled { color: #a35a00; }

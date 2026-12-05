@@ -8,6 +8,40 @@ const labels: Record<string, string> = {
   'grading.formula.create': 'Tạo công thức điểm', 'grading.formula.publish': 'Áp dụng công thức điểm', 'grading.formula.rollback': 'Rollback công thức điểm',
   'plugin.install': 'Cài plugin', 'plugin.enable': 'Bật plugin', 'plugin.disable': 'Tắt plugin', 'plugin.uninstall': 'Gỡ plugin',
 }
+const pluginStates: Record<string, string> = { Installed: 'Đã cài', Enabled: 'Đang bật', Disabled: 'Đã tắt', Uninstalled: 'Đã gỡ' }
+type Json = Record<string, unknown>
+const weights = (w: unknown) => {
+  const x = (w ?? {}) as Json
+  return `CC ${x.AttendanceWeight ?? x.attendanceWeight}% · GK ${x.MidtermWeight ?? x.midtermWeight}% · CK ${x.FinalWeight ?? x.finalWeight}%`
+}
+
+/** One readable line per audit row; the full JSON stays one click away. */
+export function summarize(action: string, raw: string): string {
+  let p: Json
+  try { p = JSON.parse(raw) as Json } catch { return raw }
+  const str = (v: unknown) => (v === null || v === undefined ? '—' : String(v))
+  switch (action) {
+    case 'auth.login': return `Vai trò ${str(p.role)}`
+    case 'student.create': case 'student.delete': return `${str(p.StudentNumber)} – ${str(p.FullName)}`
+    case 'student.update': {
+      const b = (p.before ?? {}) as Json, a = (p.after ?? {}) as Json
+      return `${str(b.StudentNumber)} – ${str(b.FullName)} → ${str(a.StudentNumber)} – ${str(a.FullName)}`
+    }
+    case 'grading.formula.create':
+      return p.expression ? `v${str(p.version)}: ${str(p.expression)}` : `v${str(p.version)}: ${weights(p.weights)}`
+    case 'grading.formula.publish': case 'grading.formula.rollback':
+      return `v${str(p.oldVersion)} → v${str(p.newVersion)}${p.newExpression ? ` · ${str(p.newExpression)}` : p.newWeights ? ` · ${weights(p.newWeights)}` : ''}`
+    case 'plugin.install': case 'plugin.enable': case 'plugin.disable': case 'plugin.uninstall':
+      return `${str(p.pluginId)} v${str(p.Version)} → ${pluginStates[str(p.state)] ?? str(p.state)}`
+  }
+  if (typeof p.summary === 'string') return p.summary
+  return Object.entries(p).filter(([, v]) => v === null || typeof v !== 'object').slice(0, 4).map(([k, v]) => `${k}: ${str(v)}`).join(' · ') || '—'
+}
+
+function pretty(raw: string) {
+  try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return raw }
+}
+
 const vnTime = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium' })
 
 export default function AuditLog({ session }: { session: AuthSession }) {
@@ -37,7 +71,7 @@ export default function AuditLog({ session }: { session: AuthSession }) {
     {error && <p className="message error" role="alert">{error}</p>}
     <div className="table-wrap"><table className="audit-table"><thead><tr><th>#</th><th>Thời điểm (giờ VN)</th><th>Người làm</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}><td>{row.id}</td><td>{vnTime.format(new Date(row.createdAt))}</td><td>{row.actorEmail ?? row.userId}</td>
-        <td>{labels[row.action] ?? row.action}</td><td><code>{row.target}</code></td><td><code className="payload">{row.payload}</code></td></tr>)}</tbody></table>
+        <td>{labels[row.action] ?? row.action}</td><td><code>{row.target}</code></td><td><details className="audit-detail"><summary>{summarize(row.action, row.payload)}</summary><pre className="payload">{pretty(row.payload)}</pre></details></td></tr>)}</tbody></table>
       {rows.length === 0 && !error && <p className="empty">Chưa có thao tác nào.</p>}</div>
   </section>
 }

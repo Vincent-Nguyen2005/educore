@@ -63,19 +63,21 @@ try
     {
         await using var role = new NpgsqlCommand("SELECT current_user = 'educore_app' AND NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user", c);
         Check(await role.ExecuteScalarAsync() is true, "unprivileged application role");
-        await using var protectedTables = new NpgsqlCommand("""
+        await using var protectedTables = new NpgsqlCommand($"""
             SELECT count(*) FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND c.relname IN ('app_users','students','courses','lecturers','semesters',
-              'exams','questions','exam_attempts','exam_submissions','submission_receipts','submission_outbox',
-              'grading_formulas','grading_audit','grade_results',
-              'tenant_plugins','plugin_deliveries','plugin_audit','admin_audit_log')
+            WHERE n.nspname = 'public' AND c.relname IN ({string.Join(',', TenantTables.All.Select(t => $"'{t}'"))})
               AND c.relrowsecurity AND c.relforcerowsecurity
               AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
               AND (SELECT count(DISTINCT p.polcmd) FROM pg_policy p WHERE p.polrelid = c.oid
                    AND p.polcmd IN ('r','a','w','d')) = 4
             """, c);
-        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == 18, "all eighteen tenant tables FORCE RLS with four operation policies and different owner");
+        Check(Convert.ToInt32(await protectedTables.ExecuteScalarAsync()) == TenantTables.All.Length, $"all {TenantTables.All.Length} tenant tables FORCE RLS with four operation policies and different owner");
+        await using var tenantColumns = new NpgsqlCommand($"""
+            SELECT count(DISTINCT table_name) FROM information_schema.columns WHERE table_schema = 'public'
+              AND table_name IN ({string.Join(',', TenantTables.All.Select(t => $"'{t}'"))}) AND column_name IN ('TenantId','tenant_id')
+            """, c);
+        Check(Convert.ToInt32(await tenantColumns.ExecuteScalarAsync()) == TenantTables.All.Length, "every tenant table carries a tenant id column");
         try
         {
             await using var forbiddenCatalogWrite = new NpgsqlCommand("INSERT INTO public.tenant_registry (\"Id\",\"Slug\",\"State\") VALUES (gen_random_uuid(),'forbidden-test','Active')", c);
@@ -115,6 +117,8 @@ try
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.plugin_audit WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin audit cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.admin_audit_log WHERE tenant_id = '22222222-2222-4222-8222-222222222222'") == 0, "admin audit log cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.admin_audit_log WHERE tenant_id <> current_tenant_id()") == 0, "admin audit log only exposes the current tenant");
+        foreach (var table in TenantTables.SnakeCase)
+            Check(await Scalar(c, tx, $"SELECT count(*) FROM public.{table} WHERE tenant_id = '{tenantB}'") == 0, $"{table} cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "raw SELECT cannot see B");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students") >= 1, "raw SELECT sees A");
         Check(await Scalar(c, tx, "UPDATE public.students SET \"FullName\" = 'temporary' RETURNING 1") >= 1, "UPDATE own row without WHERE");
@@ -143,6 +147,9 @@ try
     }
     Check(await Rejected(tenantA, $"INSERT INTO public.students (\"TenantId\", \"Id\", \"StudentNumber\", \"FullName\") VALUES ('{tenantB}', gen_random_uuid(), '{marker}X', 'X')"), "cross-tenant INSERT rejected");
     Check(await Rejected(tenantA, $"UPDATE public.students SET \"TenantId\" = '{tenantB}' WHERE \"Id\" = '{aId}'"), "cross-tenant UPDATE rejected");
+    var ownB = await InTenant(tenantB, async (c, tx) => await Scalar(c, tx, "SELECT count(*) FROM public.class_sections"));
+    Check(ownB > 0, "B sees its own class sections (seeded demo data)");
+    Check(await Rejected(tenantA, $"INSERT INTO public.class_sections (tenant_id, id, course_id, semester_id, code, name) SELECT '{tenantB}', gen_random_uuid(), \"Id\", gen_random_uuid(), 'x', 'x' FROM public.courses LIMIT 1"), "cross-tenant class section INSERT rejected");
     Check(await Rejected(tenantA, "DELETE FROM public.admin_audit_log"), "admin audit log is append-only (DELETE denied)");
     Check(await Rejected(tenantA, "UPDATE public.admin_audit_log SET action = 'x'"), "admin audit log is append-only (UPDATE denied)");
     Check(await Rejected(tenantA, $"INSERT INTO public.admin_audit_log (tenant_id, user_id, action, target) SELECT '{tenantB}', gen_random_uuid(), 'x', 'x'"), "cross-tenant admin audit INSERT rejected");
@@ -172,4 +179,14 @@ finally
             await delete.ExecuteNonQueryAsync();
             return true;
         }, commit: true);
+}
+
+static class TenantTables
+{
+    // Every tenant-scoped table. New tables (012+) use snake_case tenant_id.
+    public static readonly string[] SnakeCase = ["admin_audit_log", "class_sections", "enrollments", "class_grades"];
+    public static readonly string[] All = ["app_users", "students", "courses", "lecturers", "semesters",
+        "exams", "questions", "exam_attempts", "exam_submissions", "submission_receipts", "submission_outbox",
+        "grading_formulas", "grading_audit", "grade_results", "tenant_plugins", "plugin_deliveries", "plugin_audit",
+        .. SnakeCase];
 }

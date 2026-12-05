@@ -1,4 +1,4 @@
-param([int]$Count = 100, [int]$Seconds = 10, [ValidateSet('a','b')][string]$Tenant = 'a', [switch]$NoBuild,
+param([int]$Count = 100, [int]$Seconds = 10, [ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string]$Tenant = 'loadtest', [switch]$NoBuild,
     [string]$BaseUrl = 'http://127.0.0.1:8082', [switch]$NoMetrics)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')

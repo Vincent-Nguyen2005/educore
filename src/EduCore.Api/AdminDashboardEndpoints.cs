@@ -19,9 +19,13 @@ public static class AdminDashboardEndpoints
                 generatedAt = now,
                 students = await db.Students.AsNoTracking().CountAsync(ct),
                 courses = await db.Courses.AsNoTracking().CountAsync(ct),
+                lecturers = await db.Lecturers.AsNoTracking().CountAsync(ct),
+                classes = await db.ClassSections.AsNoTracking().CountAsync(ct),
                 exams = await db.Exams.AsNoTracking().CountAsync(ct),
                 activeExams = await db.Exams.AsNoTracking().CountAsync(x => x.OpensAt <= now && x.ClosesAt > now, ct),
-                openAttempts = await db.ExamAttempts.AsNoTracking().CountAsync(x => x.Status == "Open", ct),
+                // Only attempts of exams that are open right now; unsubmitted attempts of closed exams are "missed", not "open".
+                openAttempts = await db.ExamAttempts.AsNoTracking().CountAsync(x => x.Status == "Open" &&
+                    db.Exams.Any(e => e.Id == x.ExamId && e.OpensAt <= now && e.ClosesAt > now), ct),
                 submissionsToday = await db.ExamSubmissions.AsNoTracking().CountAsync(x => x.ReceivedAt >= today, ct),
                 receiptsPending = await db.SubmissionReceipts.AsNoTracking().CountAsync(x => x.Status == "Accepted", ct),
                 receiptsProcessed = await db.SubmissionReceipts.AsNoTracking().CountAsync(x => x.Status == "Processed", ct),

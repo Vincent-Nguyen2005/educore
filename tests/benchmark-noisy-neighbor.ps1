@@ -14,14 +14,14 @@ try {
             param($workspace,$barrier,$duration)
             Set-Location $workspace
             $env:EDUCORE_LOAD_START_AT_UTC = $barrier
-            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count 100 -Seconds $duration -Tenant a -NoBuild; if ($LASTEXITCODE -ne 0) { throw 'Tenant A load failed' } }
+            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count 100 -Seconds $duration -Tenant loadtest -NoBuild; if ($LASTEXITCODE -ne 0) { throw 'Tenant A load failed' } }
             finally { Remove-Item Env:\EDUCORE_LOAD_START_AT_UTC -ErrorAction SilentlyContinue }
         }),
         (Start-Job -ArgumentList $root,$startAt,$TenantBCount,$Seconds -ScriptBlock {
             param($workspace,$barrier,$count,$duration)
             Set-Location $workspace
             $env:EDUCORE_LOAD_START_AT_UTC = $barrier
-            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count $count -Seconds $duration -Tenant b -NoBuild; if ($LASTEXITCODE -ne 0) { throw 'Tenant B load failed' } }
+            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count $count -Seconds $duration -Tenant loadtest2 -NoBuild; if ($LASTEXITCODE -ne 0) { throw 'Tenant B load failed' } }
             finally { Remove-Item Env:\EDUCORE_LOAD_START_AT_UTC -ErrorAction SilentlyContinue }
         })
     )

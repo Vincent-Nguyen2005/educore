@@ -10,9 +10,10 @@ using Npgsql;
 
 if ((args.Length != 2 && args.Length != 3) || !int.TryParse(args[0], out var count) || !int.TryParse(args[1], out var seconds)
     || count < 1 || count > 8000 || seconds < 1 || seconds > 120)
-    throw new ArgumentException("Usage: EduCore.LoadTests <count 1..8000> <duration seconds 1..120> [tenant a|b]");
-var tenantSlug = args.Length == 3 ? args[2] : "a";
-if (tenantSlug is not ("a" or "b")) throw new ArgumentException("Tenant must be a or b");
+    throw new ArgumentException("Usage: EduCore.LoadTests <count 1..8000> <duration seconds 1..120> [tenant slug, default loadtest]");
+// Load runs default to the isolated `loadtest` tenant so the demo tenants a/b keep clean data (scripts/reset-demo-data.ps1).
+var tenantSlug = args.Length == 3 ? args[2] : "loadtest";
+if (!System.Text.RegularExpressions.Regex.IsMatch(tenantSlug, "^[a-z][a-z0-9-]{0,30}$")) throw new ArgumentException("Invalid tenant slug");
 var dbPassword = Environment.GetEnvironmentVariable("EDUCORE_LOAD_DB_PASSWORD")
     ?? throw new InvalidOperationException("EDUCORE_LOAD_DB_PASSWORD is required");
 var jwtKey = Environment.GetEnvironmentVariable("EDUCORE_LOAD_JWT_KEY")
@@ -23,8 +24,13 @@ var dbBuilder = new NpgsqlConnectionStringBuilder
 };
 await using var db = new NpgsqlConnection(dbBuilder.ConnectionString);
 await db.OpenAsync();
-var tenantText = tenantSlug == "a" ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222";
-var tenantId = Guid.Parse(tenantText);
+Guid tenantId;
+await using (var lookupTenant = new NpgsqlCommand("SELECT \"Id\" FROM public.tenant_registry WHERE \"Slug\" = @s AND \"State\" = 'Active'", db))
+{
+    lookupTenant.Parameters.AddWithValue("s", tenantSlug);
+    tenantId = await lookupTenant.ExecuteScalarAsync() is Guid found ? found : throw new ArgumentException($"Tenant {tenantSlug} is not active; run scripts/reset-demo-data.ps1");
+}
+var tenantText = tenantId.ToString();
 var examId = Guid.NewGuid();
 var questionId = Guid.NewGuid();
 var run = Guid.NewGuid().ToString("N")[..12];

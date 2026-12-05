@@ -97,7 +97,7 @@ export function PluginPanel({ session }: { session: AuthSession }) {
         const state = installed.find(x => x.pluginId === item.id)?.state ?? 'Chưa cài'
         const isInstalled = state !== 'Chưa cài' && state !== 'Uninstalled'
         return <tr key={item.id}><td>{item.id}</td><td>{item.version}</td><td><code>{item.extensionPoint}</code></td><td><code>{item.permission}</code></td>
-          <td><strong>{state}</strong></td><td>
+          <td><strong className={`plugin-state state-${state.toLowerCase().replace(/\s+/g, '-')}`}>{pluginStates[state] ?? state}</strong></td><td>
             {!isInstalled && <button className="text-button" disabled={busy} onClick={() => change(item.id, 'install')}>Cài</button>}
             {isInstalled && state !== 'Enabled' && <button className="text-button" disabled={busy} onClick={() => change(item.id, 'enable')}>Bật</button>}
             {state === 'Enabled' && <button className="text-button" disabled={busy} onClick={() => change(item.id, 'disable')}>Tắt</button>}
@@ -107,6 +107,8 @@ export function PluginPanel({ session }: { session: AuthSession }) {
       {catalog.length === 0 && <p className="empty">Chưa có plugin nào được duyệt. Operator chạy: <code>scripts/plugin-approval.ps1 -Action Approve</code></p>}</div>
   </section>
 }
+
+const pluginStates: Record<string, string> = { Installed: 'Đã cài', Enabled: 'Đang bật', Disabled: 'Đã tắt', Uninstalled: 'Đã gỡ' }
 
 const otherTenant = (slug: string) => slug === 'a' ? 'b' : 'a'
 

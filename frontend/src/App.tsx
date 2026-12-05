@@ -202,7 +202,7 @@ function App() {
         {nav.map(key =>
           <button key={key} className={section === key ? 'nav active' : 'nav'} onClick={() => { setSection(key); setError(''); setNotice('') }}>{sectionTitles[key]}</button>)}
       </nav>
-      <div className="sidebar-footer"><span>{email}<small>{session.role}</small></span><button onClick={() => logout()}>Đăng xuất</button></div>
+      <div className="sidebar-footer"><span>{email}<small>{session.role}</small></span></div>
     </aside>
     <main className="content">
       <AdminHeader session={session} onLogout={() => logout()} />

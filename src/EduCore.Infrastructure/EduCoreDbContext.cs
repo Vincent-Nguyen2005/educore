@@ -25,6 +25,16 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
     public DbSet<PluginDelivery> PluginDeliveries => Set<PluginDelivery>();
     public DbSet<PluginAudit> PluginAudit => Set<PluginAudit>();
     public DbSet<AdminAuditLog> AdminAuditLog => Set<AdminAuditLog>();
+    public DbSet<ClassSection> ClassSections => Set<ClassSection>();
+    public DbSet<Enrollment> Enrollments => Set<Enrollment>();
+    public DbSet<ClassGrade> ClassGrades => Set<ClassGrade>();
+
+    // New tables (012+) use snake_case columns with tenant_id; maps every property of the entity accordingly.
+    private static void SnakeCase<T>(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T> entity) where T : class
+    {
+        foreach (var property in entity.Metadata.GetProperties())
+            property.SetColumnName(string.Concat(property.Name.Select((c, i) => i > 0 && char.IsUpper(c) ? "_" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString())));
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -87,6 +97,9 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.ToTable("questions"); entity.HasKey(x => new { x.TenantId, x.Id });
             entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
             entity.Property(x => x.Prompt).HasMaxLength(2000).IsRequired();
+            entity.Property(x => x.Options).HasColumnType("jsonb").IsRequired();
+            entity.Property(x => x.CorrectAnswer).HasMaxLength(64);
+            entity.Property(x => x.Points).HasPrecision(5, 2);
             entity.HasOne<Exam>().WithMany().HasForeignKey(x => new { x.TenantId, x.ExamId });
         });
         modelBuilder.Entity<ExamAttempt>(entity =>
@@ -105,6 +118,8 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
             entity.Property(x => x.AnswersJson).HasColumnType("jsonb").IsRequired();
             entity.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.Score).HasPrecision(6, 2);
+            entity.Property(x => x.MaxScore).HasPrecision(6, 2);
             entity.HasIndex(x => new { x.TenantId, x.AttemptId }).IsUnique();
             entity.HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
             entity.HasOne<ExamAttempt>().WithMany().HasForeignKey(x => new { x.TenantId, x.AttemptId });
@@ -198,6 +213,29 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.Target).HasColumnName("target").HasMaxLength(200).IsRequired();
             entity.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb").IsRequired();
             entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+        });
+        modelBuilder.Entity<ClassSection>(entity =>
+        {
+            entity.ToTable("class_sections"); entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Code).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<Enrollment>(entity =>
+        {
+            entity.ToTable("enrollments"); entity.HasKey(x => new { x.TenantId, x.ClassId, x.StudentId });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            SnakeCase(entity);
+        });
+        modelBuilder.Entity<ClassGrade>(entity =>
+        {
+            entity.ToTable("class_grades"); entity.HasKey(x => new { x.TenantId, x.ClassId, x.StudentId });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+            entity.Property(x => x.Attendance).HasPrecision(4, 2);
+            entity.Property(x => x.Midterm).HasPrecision(4, 2);
+            entity.Property(x => x.Final).HasPrecision(4, 2);
+            SnakeCase(entity);
         });
     }
 }
