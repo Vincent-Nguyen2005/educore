@@ -8,6 +8,8 @@ namespace EduCore.Api;
 // The existing token bucket remains in front of this gate.
 public sealed class SubmissionConcurrency(IConfiguration configuration) : IDisposable
 {
+    private readonly TimeSpan _queueTimeout = TimeSpan.FromMilliseconds(
+        Math.Clamp(configuration.GetValue("SubmissionAdmission:QueueTimeoutMs", 3000), 50, 30000));
     private readonly PartitionedRateLimiter<HttpContext> _limiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
     {
         var tenant = http.RequestServices.GetRequiredService<TenantContext>();
@@ -24,7 +26,19 @@ public sealed class SubmissionConcurrency(IConfiguration configuration) : IDispo
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        using var lease = await _limiter.AcquireAsync(context.HttpContext, 1, context.HttpContext.RequestAborted);
+        // A queued request gives up after QueueTimeoutMs and gets 429 + Retry-After rather than hanging to a client timeout.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
+        timeout.CancelAfter(_queueTimeout);
+        RateLimitLease lease;
+        try { lease = await _limiter.AcquireAsync(context.HttpContext, 1, timeout.Token); }
+        catch (OperationCanceledException) when (!context.HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            context.HttpContext.RequestServices.GetRequiredService<SubmissionMetrics>()
+                .AdmissionWait(System.Diagnostics.Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds);
+            context.HttpContext.Response.Headers.RetryAfter = "1";
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        }
+        using var _ = lease;
         context.HttpContext.RequestServices.GetRequiredService<SubmissionMetrics>()
             .AdmissionWait(System.Diagnostics.Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds);
         if (lease.IsAcquired) return await next(context);

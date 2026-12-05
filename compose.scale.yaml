@@ -1,0 +1,16 @@
+# C6 horizontal scale (local measurement only):
+#   docker compose --env-file .env.dotnet -f compose.dotnet.yaml -f compose.scale.yaml up -d --no-build --scale net-api=2 net-api net-lb
+# net-api loses its fixed host port; net-lb publishes 127.0.0.1:8082 so tests and the load generator are unchanged.
+# Connection budget: replicas x API_DB_POOL + worker 20 + publisher 20 + catalog/monitor pools must stay below max_connections=300.
+services:
+  net-api:
+    ports: !reset []
+  net-lb:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./infrastructure/docker/lb/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:8082:80"
+    depends_on:
+      - net-api
+    restart: unless-stopped

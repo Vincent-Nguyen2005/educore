@@ -43,13 +43,18 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddPolicy("submissions", context => RateLimitPartition.GetTokenBucketLimiter(
-        context.RequestServices.GetRequiredService<TenantContext>().TenantId.ToString(),
-        _ => new TokenBucketRateLimiterOptions
+    // Per-tenant token bucket. Capacity is raised ahead of a known exam close (ExamWindowMonitor); QueueLimit 0 means
+    // a request without a token is answered 429 + Retry-After immediately instead of waiting until a client timeout.
+    options.AddPolicy("submissions", context =>
+    {
+        var tenantId = context.RequestServices.GetRequiredService<TenantContext>().TenantId;
+        var bucket = context.RequestServices.GetRequiredService<ExamWindowMonitor>().Bucket(tenantId);
+        return RateLimitPartition.GetTokenBucketLimiter($"{tenantId}:{bucket.Profile}", _ => new TokenBucketRateLimiterOptions
         {
-            TokenLimit = 400, TokensPerPeriod = 200, ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+            TokenLimit = bucket.TokenLimit, TokensPerPeriod = bucket.TokensPerSecond, ReplenishmentPeriod = TimeSpan.FromSeconds(1),
             AutoReplenishment = true, QueueLimit = 0
-        }));
+        });
+    });
     options.OnRejected = (rejected, _) =>
     {
         rejected.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -60,6 +65,11 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddSingleton<RedisExamCache>();
 builder.Services.AddSingleton<SubmissionConcurrency>();
 builder.Services.AddSingleton<SubmissionMetrics>();
+builder.Services.AddSingleton<AutosaveStore>();
+if (builder.Configuration.GetValue<bool>("Autosave:Flusher") && builder.Configuration.GetValue("Autosave:WriteBehind", true))
+    builder.Services.AddHostedService<AutosaveFlusher>();
+builder.Services.AddSingleton<ExamWindowMonitor>();
+if (!builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService(sp => sp.GetRequiredService<ExamWindowMonitor>());
 builder.Services.AddHostedService<SubmissionMetricsReporter>();
 builder.Services.AddHttpClient();
 if (!string.IsNullOrWhiteSpace(builder.Configuration["Plugin:Notification:Uri"])) builder.Services.AddHostedService<PluginDispatchWorker>();
@@ -93,6 +103,7 @@ app.MapOpenApi();
 app.MapGet("/api/version", () => Results.Ok(new { name = "EduCore.Api", version = "0.2.0" }));
 app.MapAcademicEndpoints();
 app.MapExamEndpoints();
+app.MapReceiptLookup();
 app.MapGradingEndpoints();
 app.MapPluginEndpoints();
 app.MapAdminDashboardEndpoints();

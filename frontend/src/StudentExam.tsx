@@ -145,6 +145,15 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
       setStatus('Đã lưu trên thiết bị; đang chờ đồng bộ.')
   }
 
+  // Ambiguous ACK handling: the same Idempotency-Key is reused for every retry. After a timeout, network error, 429 or
+  // 5xx the client first asks the server whether that key already committed; the server returns the original receipt.
+  async function lookupByKey(idempotencyKey: string): Promise<{ id: string; status: string } | null> {
+    const response = await fetch(`/api/receipts/by-key/${idempotencyKey}`, { headers, cache: 'no-store' })
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error(`Không tra được biên nhận (HTTP ${response.status}).`)
+    return response.json()
+  }
+
   async function submit() {
     if (!view) return
     const idempotencyKey = draft.idempotencyKey || crypto.randomUUID()
@@ -153,11 +162,27 @@ export default function StudentExam({ session, onLogout }: { session: Session; e
     setBusy(true); setError('')
     try {
       await saveServer()
-      const response = await fetch(`/api/exam-attempts/${view.attempt.id}/submit`, {
-        method: 'POST', headers, body: JSON.stringify({ idempotencyKey, answers: next.answers }),
-      })
-      if (!response.ok) throw new Error(`Chưa xác nhận nộp bài (HTTP ${response.status}). Hãy thử lại với cùng mã biên nhận.`)
-      const receipt: { id: string; status: string } = await response.json()
+      let receipt: { id: string; status: string } | null = null
+      for (let attempt = 1; attempt <= 6 && !receipt; attempt++) {
+        let retryAfterMs = Math.min(8000, 500 * 2 ** (attempt - 1))
+        try {
+          const response = await fetch(`/api/exam-attempts/${view.attempt.id}/submit`, {
+            method: 'POST', headers: { ...headers, 'Idempotency-Key': idempotencyKey },
+            body: JSON.stringify({ idempotencyKey, answers: next.answers }), signal: AbortSignal.timeout(15000),
+          })
+          if (response.ok) { receipt = await response.json(); break }
+          if (response.status !== 429 && response.status < 500) throw new Error(`Chưa xác nhận nộp bài (HTTP ${response.status}).`)
+          const header = Number(response.headers.get('Retry-After'))
+          if (header > 0) retryAfterMs = header * 1000
+          setStatus(`Máy chủ đang bận (HTTP ${response.status}); kiểm tra biên nhận rồi thử lại với cùng mã…`)
+        } catch (e) {
+          if (e instanceof Error && e.message.startsWith('Chưa xác nhận')) throw e
+          setStatus('Mất kết nối hoặc hết thời gian chờ khi nộp; đang tra lại biên nhận bằng mã nộp bài…')
+        }
+        try { receipt = await lookupByKey(idempotencyKey) } catch { /* offline: wait and retry with the same key */ }
+        if (!receipt) await new Promise(resolve => setTimeout(resolve, retryAfterMs))
+      }
+      if (!receipt) throw new Error('Chưa xác nhận được bài nộp. Bản nháp và mã nộp bài vẫn được giữ; bấm Nộp bài để thử lại an toàn.')
       if (persist({ ...next, receiptId: receipt.id }))
         setStatus('Máy chủ đã xác nhận nhận bài; đang xử lý.')
     } catch (e) { setError((e as Error).message) }

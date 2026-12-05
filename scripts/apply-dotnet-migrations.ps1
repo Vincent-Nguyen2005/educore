@@ -13,7 +13,9 @@ try {
         @{ File = '006_tenant_registry.sql'; Check = "SELECT to_regclass('public.tenant_registry')" },
         @{ File = '007_submission_hot_path.sql'; Check = "SELECT to_regprocedure('public.submit_exam(uuid,uuid,uuid,uuid,uuid,jsonb)')" },
         @{ File = '008_plugin_registry.sql'; Check = "SELECT to_regclass('public.plugin_catalog')" },
-        @{ File = '009_admin_audit_log.sql'; Check = "SELECT to_regclass('public.admin_audit_log')" }
+        @{ File = '009_admin_audit_log.sql'; Check = "SELECT to_regclass('public.admin_audit_log')" },
+        @{ File = '010_submit_hot_path_index.sql'; Check = "SELECT to_regclass('public.questions_tenant_exam')" },
+        @{ File = '011_submit_exam_lean.sql'; Check = "SELECT 1 FROM pg_proc WHERE proname = 'submit_exam' AND prosrc LIKE '%ON CONFLICT DO NOTHING%'" }
     )
     foreach ($migration in $migrations) {
         $found = docker compose --env-file .env.dotnet -f compose.dotnet.yaml exec -T net-db psql -U postgres -d educore_net -Atc $migration.Check

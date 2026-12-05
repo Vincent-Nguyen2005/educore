@@ -1,6 +1,8 @@
 services:
   net-db:
     image: postgres:16-alpine
+    # max_connections sized for API pool x replicas + worker + publisher + catalog/monitor pools (see docs/perf-log.md C3).
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
     environment:
       POSTGRES_DB: educore_net
       POSTGRES_USER: postgres
@@ -26,8 +28,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       DisablePublisher: "true"
+      SubmissionAdmission__DefaultPermitLimit: ${SUBMIT_PERMITS:-56}
       SubmissionAdmission__Tenants__b__PermitLimit: "16"
-      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=40
+      ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=${API_DB_POOL:-60};Minimum Pool Size=${API_DB_POOL_MIN:-20}
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
       Redis__Endpoint: net-redis:6379
       Jwt__Key: ${JWT_KEY:?set JWT_KEY}
@@ -55,6 +58,8 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+      # Erlang schedulers otherwise busy-wait and take CPU from PostgreSQL on a shared host (measured, docs/perf-log.md C6).
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"
     volumes:
       - net_rabbitdata:/var/lib/rabbitmq
     healthcheck:
@@ -76,6 +81,8 @@ services:
     image: educore-net-api:local
     environment:
       WorkerOnly: "true"
+      Autosave__Flusher: "true"
+      Redis__Endpoint: net-redis:6379
       ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=20
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
       Jwt__Key: ${JWT_KEY:?set JWT_KEY}

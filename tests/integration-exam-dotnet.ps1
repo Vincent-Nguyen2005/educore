@@ -93,6 +93,11 @@ try {
 if ($first.Status -ne 202 -or $second.Status -ne 202 -or $first.Data.id -ne $second.Data.id) { throw "Idempotent receipt failed: $($first.Status)/$($second.Status)" }
 $conflict = CallApi 'POST' "/api/exam-attempts/$($attempt.Data.id)/submit" 'a' @{ IdempotencyKey = ([Guid]::NewGuid().ToString()); Answers = $body.Answers } $token
 if ($conflict.Status -ne 409) { throw 'Different idempotency key was not rejected' }
+# C5 ambiguous ACK: the receipt is found again by the Idempotency-Key; other tenants/admins cannot use the lookup.
+$byKey = CallApi 'GET' "/api/receipts/by-key/$($body.IdempotencyKey)" 'a' $null $token
+if ($byKey.Status -ne 200 -or $byKey.Data.id -ne $first.Data.id) { throw "Receipt lookup by key failed: $($byKey.Status)" }
+if ((CallApi 'GET' "/api/receipts/by-key/$([Guid]::NewGuid())" 'a' $null $token).Status -ne 404) { throw 'Unknown key did not return 404' }
+if ((CallApi 'GET' "/api/receipts/by-key/$($body.IdempotencyKey)" 'b' $null $token).Status -ne 403) { throw 'Cross-tenant key lookup was not rejected' }
 $status = $null
 for ($i = 0; $i -lt 120; $i++) {
     $status = CallApi 'GET' "/api/exam-attempts/receipts/$($first.Data.id)" 'a' $null $token
@@ -100,5 +105,5 @@ for ($i = 0; $i -lt 120; $i++) {
     Start-Sleep -Milliseconds 500
 }
 if ($status.Status -ne 200 -or $status.Data.status -ne 'Processed') { throw "Worker did not process receipt: $($status.Status)/$($status.Data.status)" }
-Write-Output "PASS: exam/question/attempt/student auth, tenant mismatch, durable receipt, idempotent retry, worker processed receipt $($first.Data.id)"
+Write-Output "PASS: exam/question/attempt/student auth, tenant mismatch, durable receipt, idempotent retry, receipt lookup by key, worker processed receipt $($first.Data.id)"
 if ($RestartApi) { Write-Output "API restart RTO: $rtoSeconds seconds; autosaved answer and revision recovered" }

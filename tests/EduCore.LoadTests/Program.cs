@@ -62,8 +62,10 @@ try
 {
     await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "preparing", startedAtUtc,
         started = 0, completed = 0, acknowledged = 0, errors = 0, elapsedSeconds = 0.0 });
-    await Execute("INSERT INTO public.exams (\"TenantId\",\"Id\",\"Title\",\"OpensAt\",\"ClosesAt\") VALUES (@t,@e,@title,now()-interval '1 minute',now()+interval '30 minutes')",
-        ("t", tenantId), ("e", examId), ("title", $"Load {run}"));
+    await Execute("INSERT INTO public.exams (\"TenantId\",\"Id\",\"Title\",\"OpensAt\",\"ClosesAt\") VALUES (@t,@e,@title,now()-interval '1 minute',now()+@closes)",
+        ("t", tenantId), ("e", examId), ("title", $"Load {run}"),
+        // A short burst models the end-of-exam rush: the exam closes in 8 minutes (inside the 10-minute pre-scaling window).
+        ("closes", seconds <= 10 ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(30)));
     await Execute("INSERT INTO public.questions (\"TenantId\",\"Id\",\"ExamId\",\"Prompt\") VALUES (@t,@q,@e,'Load question')",
         ("t", tenantId), ("q", questionId), ("e", examId));
     await Execute("INSERT INTO public.students (\"TenantId\",\"Id\",\"StudentNumber\",\"FullName\") SELECT @t,gen_random_uuid(),@p || n,'Load Student' FROM generate_series(1,@n) n",
@@ -97,8 +99,12 @@ try
     var receiptIds = new Guid[count];
     var sentAt = new double[count];
     var completedAt = new double[count];
+    var keys = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
     using var limit = new SemaphoreSlim(maxConcurrent);
     safeToClean = false;
+    // Attempts exist before the rush, as in a real exam; give the server's exam-window refresh time to see them.
+    var openWait = int.TryParse(Environment.GetEnvironmentVariable("EDUCORE_LOAD_OPEN_WAIT_SECONDS"), out var w) ? w : (seconds <= 10 ? 5 : 0);
+    if (openWait > 0) await Task.Delay(TimeSpan.FromSeconds(openWait));
     var scheduledStart = Environment.GetEnvironmentVariable("EDUCORE_LOAD_START_AT_UTC");
     if (!string.IsNullOrWhiteSpace(scheduledStart))
     {
@@ -129,7 +135,8 @@ try
             using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/exam-attempts/{target.Attempt}/submit");
             request.Headers.Add("X-Tenant-Slug", tenantSlug);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Token);
-            request.Content = new StringContent($"{{\"idempotencyKey\":\"{Guid.NewGuid()}\",\"answers\":{json}}}", Encoding.UTF8, "application/json");
+            request.Headers.Add("Idempotency-Key", keys[index].ToString());
+            request.Content = new StringContent($"{{\"idempotencyKey\":\"{keys[index]}\",\"answers\":{json}}}", Encoding.UTF8, "application/json");
             var started = Stopwatch.GetTimestamp();
             try
             {
@@ -189,10 +196,33 @@ try
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync()) storedReceipts.Add(reader.GetGuid(0));
     }
+    // C5 ambiguous ACK: every request without a 202 is looked up again by its Idempotency-Key.
+    var resolvedByKey = 0;
+    var lookupFailures = 0;
+    foreach (var index in Enumerable.Range(0, count).Where(i => codes[i] != 202))
+    {
+        using var lookup = new HttpRequestMessage(HttpMethod.Get, $"/api/receipts/by-key/{keys[index]}");
+        lookup.Headers.Add("X-Tenant-Slug", tenantSlug);
+        lookup.Headers.Authorization = new AuthenticationHeaderValue("Bearer", targets[index].Token);
+        try
+        {
+            using var found = await client.SendAsync(lookup);
+            if (found.StatusCode == HttpStatusCode.OK)
+            {
+                using var payload = JsonDocument.Parse(await found.Content.ReadAsStringAsync());
+                receiptIds[index] = payload.RootElement.GetProperty("id").GetGuid();
+                resolvedByKey++;
+            }
+            else if (found.StatusCode != HttpStatusCode.NotFound) lookupFailures++;
+        }
+        catch (HttpRequestException) { lookupFailures++; }
+    }
     var acknowledgedReceipts = receiptIds.Where(x => x != Guid.Empty).ToHashSet();
-    var missingAcknowledgedIds = acknowledgedReceipts.Except(storedReceipts).Count();
-    var persistedWithoutClientAck = storedReceipts.Except(acknowledgedReceipts).Count();
-    safeToClean = processed >= ack && persisted == ack && acknowledgedReceipts.Count == ack && missingAcknowledgedIds == 0 && persistedWithoutClientAck == 0;
+    var clientAckReceipts = receiptIds.Where((x, i) => codes[i] == 202 && x != Guid.Empty).ToHashSet();
+    var missingAcknowledgedIds = clientAckReceipts.Except(storedReceipts).Count();
+    var persistedWithoutClientAck = storedReceipts.Except(clientAckReceipts).Count();
+    var persistedNotTraceableByKey = storedReceipts.Except(acknowledgedReceipts).Count();
+    safeToClean = processed >= ack && persisted == acknowledgedReceipts.Count && missingAcknowledgedIds == 0 && persistedNotTraceableByKey == 0;
     var result = new
     {
         run, tenant = tenantSlug, count, seconds, maxConcurrent, elapsedSeconds = Math.Round(elapsed, 2), acknowledged = ack, errors,
@@ -209,8 +239,8 @@ try
         p99Ms = acceptedLatencies.Length == 0 ? (double?)null : Math.Round(acceptedLatencies[(int)Math.Ceiling(ack * .99) - 1], 2),
         throughputPerSecond = Math.Round(ack / elapsed, 2), processed, persisted,
         duplicates = persisted - distinctAttempts, drainSeconds = Math.Round(drainWatch.Elapsed.TotalSeconds, 2),
-        lostAcknowledged = missingAcknowledgedIds, persistedWithoutClientAck,
-        acknowledgedReceiptIdsMatched = acknowledgedReceipts.Count - missingAcknowledgedIds
+        lostAcknowledged = missingAcknowledgedIds, persistedWithoutClientAck, resolvedByKey, lookupFailures, persistedNotTraceableByKey,
+        acknowledgedReceiptIdsMatched = clientAckReceipts.Count - missingAcknowledgedIds
     };
     var output = JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });
     Console.WriteLine(output);
@@ -218,7 +248,7 @@ try
     await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "complete", startedAtUtc,
         started = startedCount, completed = completedCount, acknowledged = ack, errors, elapsedSeconds = Math.Round(elapsed, 2),
         result.acknowledgedWithinSchedule, result.requestsStartedWithinSchedule, result.p95Ms,
-        result.persisted, result.lostAcknowledged, result.persistedWithoutClientAck, result.duplicates,
+        result.persisted, result.lostAcknowledged, result.persistedWithoutClientAck, result.resolvedByKey, result.persistedNotTraceableByKey, result.duplicates,
         result.processed, result.drainSeconds });
 }
 finally

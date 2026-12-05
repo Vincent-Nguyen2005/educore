@@ -82,14 +82,26 @@ public static class ExamEndpoints
                     .OrderBy(x => x.Id).ToListAsync(ct), ct);
                 await cache.SetQuestionsAsync(tenant.TenantId, result.exam.Id, questions);
             }
+            // A buffered (write-behind) draft newer than PostgreSQL wins; the key is scoped by the server-side tenant.
+            var draft = await http.RequestServices.GetRequiredService<AutosaveStore>().GetAsync(tenant.TenantId, studentId.Value, attemptId);
+            if (draft is { } d && d.Revision > result.attempt.AnswerRevision && result.attempt.Status == "Open")
+            {
+                result.attempt.AnswerRevision = d.Revision;
+                result.attempt.AnswersJson = d.Answers;
+            }
             return Results.Ok(new { result.attempt, result.exam, questions });
         });
-        student.MapPut("/{attemptId:guid}/answers", async (Guid attemptId, SaveAnswers request, HttpContext http, TenantDbSession session, CancellationToken ct) =>
+        student.MapPut("/{attemptId:guid}/answers", async (Guid attemptId, SaveAnswers request, HttpContext http, TenantContext tenant, TenantDbSession session, AutosaveStore store, CancellationToken ct) =>
         {
             var studentId = StudentId(http);
             if (studentId is null || request.Sequence < 1 || request.Answers.ValueKind != JsonValueKind.Object) return Results.BadRequest();
             var json = request.Answers.GetRawText();
             if (json.Length > 65536) return Results.StatusCode(413);
+            if (store.Enabled)
+            {
+                var buffered = await SaveWriteBehind(attemptId, studentId.Value, request, json, tenant, session, store, ct);
+                if (buffered is not null) return buffered;
+            }
             var result = await session.RunAsync(async db =>
             {
                 var attempt = await db.ExamAttempts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == attemptId && x.StudentId == studentId, ct);
@@ -157,6 +169,7 @@ public static class ExamEndpoints
                 var id = code == 202 ? root.GetProperty("id").GetGuid() : Guid.Empty;
                 var status = code == 202 ? root.GetProperty("status").GetString() : null;
                 var receivedAt = code == 202 ? root.GetProperty("receivedAt").GetDateTimeOffset() : DateTimeOffset.MinValue;
+                if (code == 202) await http.RequestServices.GetRequiredService<AutosaveStore>().InvalidateMetaAsync(tenant.TenantId, attemptId);
                 return code switch
                 {
                     202 => Results.Accepted($"/api/exam-attempts/receipts/{id}", new { Id = id, Status = status, ReceivedAt = receivedAt }),
@@ -180,6 +193,49 @@ public static class ExamEndpoints
             }, ct);
             return result is null ? Results.NotFound() : Results.Ok(result);
         });
+    }
+
+    // Ambiguous ACK recovery: after a timeout or lost connection the client looks up its own receipt by the
+    // Idempotency-Key it sent. RLS scopes the query to the token's tenant; the student filter scopes it to the caller.
+    public static void MapReceiptLookup(this WebApplication app) =>
+        app.MapGet("/api/receipts/by-key/{key:guid}", async (Guid key, HttpContext http, TenantDbSession session, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var studentId = StudentId(http);
+            if (studentId is null) return Results.Forbid();
+            var result = await session.RunAsync(db =>
+                (from s in db.ExamSubmissions.AsNoTracking()
+                 join r in db.SubmissionReceipts.AsNoTracking() on new { s.TenantId, SubmissionId = s.Id } equals new { r.TenantId, r.SubmissionId }
+                 where s.IdempotencyKey == key && s.StudentId == studentId
+                 select new { r.Id, r.Status, s.AttemptId, r.ReceivedAt, IdempotencyKey = key }).SingleOrDefaultAsync(ct), ct);
+            return result is null ? Results.NotFound() : Results.Ok(result);
+        }).RequireAuthorization(p => p.RequireRole("Student"));
+
+    private static async Task<IResult?> SaveWriteBehind(Guid attemptId, Guid studentId, SaveAnswers request, string json,
+        TenantContext tenant, TenantDbSession session, AutosaveStore store, CancellationToken ct)
+    {
+        var meta = await store.GetMetaAsync(tenant.TenantId, attemptId);
+        if (meta is null)
+        {
+            meta = await session.RunAsync(async db =>
+            {
+                var attempt = await db.ExamAttempts.AsNoTracking().Where(x => x.Id == attemptId)
+                    .Select(x => new { x.StudentId, x.ExamId, x.Status }).SingleOrDefaultAsync(ct);
+                if (attempt is null) return null;
+                var closesAt = await db.Exams.AsNoTracking().Where(x => x.Id == attempt.ExamId).Select(x => x.ClosesAt).SingleAsync(ct);
+                var questionIds = await db.Questions.AsNoTracking().Where(x => x.ExamId == attempt.ExamId).Select(x => x.Id).ToArrayAsync(ct);
+                return new AutosaveStore.AttemptMeta(attempt.StudentId, attempt.ExamId, attempt.Status, closesAt, questionIds);
+            }, ct);
+            if (meta is null) return Results.NotFound();
+            await store.SetMetaAsync(tenant.TenantId, attemptId, meta);
+        }
+        if (meta.StudentId != studentId) return Results.NotFound();
+        if (meta.Status != "Open" || DateTimeOffset.UtcNow > meta.ClosesAt) return Results.Conflict();
+        foreach (var answer in request.Answers.EnumerateObject())
+            if (!Guid.TryParse(answer.Name, out var id) || !meta.QuestionIds.Contains(id) || answer.Value.ValueKind != JsonValueKind.String)
+                return Results.BadRequest();
+        var saved = await store.SaveAsync(tenant.TenantId, studentId, attemptId, request.Sequence, json);
+        return saved is null ? null : Results.Ok(new { sequence = saved.Value.Revision, applied = saved.Value.Applied, buffered = true });
     }
 
     private static Guid? StudentId(HttpContext http) => Guid.TryParse(http.User.FindFirstValue("student_id"), out var id) ? id : null;
