@@ -48,6 +48,8 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
                 var options = new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true);
                 await using var channel = await connection.CreateChannelAsync(options, stoppingToken);
                 await SubmissionQueue.DeclareAsync(channel, stoppingToken);
+                var lastReport = DateTimeOffset.MinValue;
+                var publishedSinceReport = 0;
                 while (!stoppingToken.IsCancellationRequested)
                 {
                     var published = 0;
@@ -77,6 +79,27 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
                                 return true;
                             }, stoppingToken);
                         }
+                    }
+                    publishedSinceReport += published;
+                    if (DateTimeOffset.UtcNow - lastReport >= TimeSpan.FromSeconds(1))
+                    {
+                        // Queue depth of the outbox (durable, not yet published) and of RabbitMQ (published, not yet consumed).
+                        var pendingTotal = 0;
+                        foreach (var slug in catalog.Slugs)
+                        {
+                            using var scope = scopes.CreateScope();
+                            scope.ServiceProvider.GetRequiredService<TenantContext>().Set(catalog.Find(slug)!);
+                            pendingTotal += await scope.ServiceProvider.GetRequiredService<TenantDbSession>().RunAsync(
+                                db => db.SubmissionOutbox.CountAsync(x => x.PublishedAt == null, stoppingToken), stoppingToken);
+                        }
+                        var queueDepth = await channel.MessageCountAsync(SubmissionQueue.Main, stoppingToken);
+                        if (pendingTotal > 0 || queueDepth > 0 || publishedSinceReport > 0)
+                            logger.LogInformation("OUTBOX_METRICS {Metrics}", JsonSerializer.Serialize(new
+                            {
+                                at = DateTimeOffset.UtcNow, pending = pendingTotal, queueDepth, published = publishedSinceReport
+                            }));
+                        lastReport = DateTimeOffset.UtcNow;
+                        publishedSinceReport = 0;
                     }
                     if (published == 0) await Task.Delay(500, stoppingToken);
                 }

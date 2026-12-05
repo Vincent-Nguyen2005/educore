@@ -116,7 +116,7 @@ public static class ExamEndpoints
                 403 => Results.Forbid(), 404 => Results.NotFound(), _ => Results.Conflict()
             };
         });
-        student.MapPost("/{attemptId:guid}/submit", async (Guid attemptId, SubmitExam request, HttpContext http, TenantContext tenant, EduCoreDbContext db, CancellationToken ct) =>
+        student.MapPost("/{attemptId:guid}/submit", async (Guid attemptId, SubmitExam request, HttpContext http, TenantContext tenant, EduCoreDbContext db, SubmissionMetrics metrics, CancellationToken ct) =>
         {
             var studentId = StudentId(http);
             if (studentId is null || request.IdempotencyKey == Guid.Empty || request.Answers.ValueKind != JsonValueKind.Object) return Results.BadRequest();
@@ -132,7 +132,9 @@ public static class ExamEndpoints
             if (answers.Length > 65536) return Results.StatusCode(413);
             var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? http.User.FindFirstValue("sub");
             if (!Guid.TryParse(userId, out var uid)) return Results.Forbid();
+            var openStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             await db.Database.OpenConnectionAsync(ct);
+            metrics.DbOpen(System.Diagnostics.Stopwatch.GetElapsedTime(openStarted).TotalMilliseconds);
             try
             {
                 var connection = (NpgsqlConnection)db.Database.GetDbConnection();
@@ -146,7 +148,9 @@ public static class ExamEndpoints
                 command.Parameters.AddWithValue("user_id", NpgsqlDbType.Uuid, uid);
                 command.Parameters.AddWithValue("key", NpgsqlDbType.Uuid, request.IdempotencyKey);
                 command.Parameters.AddWithValue("answers", NpgsqlDbType.Jsonb, answers);
+                var txStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 var response = (string)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException("Missing submission result"));
+                metrics.Transaction(System.Diagnostics.Stopwatch.GetElapsedTime(txStarted).TotalMilliseconds);
                 using var document = JsonDocument.Parse(response);
                 var root = document.RootElement;
                 var code = root.GetProperty("code").GetInt32();

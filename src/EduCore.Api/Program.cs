@@ -59,6 +59,8 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.AddSingleton<RedisExamCache>();
 builder.Services.AddSingleton<SubmissionConcurrency>();
+builder.Services.AddSingleton<SubmissionMetrics>();
+builder.Services.AddHostedService<SubmissionMetricsReporter>();
 builder.Services.AddHttpClient();
 if (!string.IsNullOrWhiteSpace(builder.Configuration["Plugin:Notification:Uri"])) builder.Services.AddHostedService<PluginDispatchWorker>();
 if (builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService<SubmissionWorker>();
@@ -66,6 +68,19 @@ else if (!builder.Configuration.GetValue<bool>("DisablePublisher") && !string.Is
     builder.Services.AddHostedService<OutboxPublisher>();
 
 var app = builder.Build();
+// Outermost: measures in-flight submit requests and the final status code (including 429 and 500).
+app.Use(async (http, next) =>
+{
+    if (!HttpMethods.IsPost(http.Request.Method) || http.Request.Path.Value?.EndsWith("/submit", StringComparison.Ordinal) != true)
+    {
+        await next(http);
+        return;
+    }
+    var metrics = http.RequestServices.GetRequiredService<SubmissionMetrics>();
+    var started = metrics.Enter();
+    try { await next(http); }
+    finally { metrics.Exit(started, http.Response.StatusCode); }
+});
 app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseMiddleware<TenantResolutionMiddleware>();

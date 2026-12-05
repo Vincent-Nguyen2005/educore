@@ -23,7 +23,10 @@ public sealed class SubmissionConcurrency(IConfiguration configuration) : IDispo
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
+        var waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var lease = await _limiter.AcquireAsync(context.HttpContext, 1, context.HttpContext.RequestAborted);
+        context.HttpContext.RequestServices.GetRequiredService<SubmissionMetrics>()
+            .AdmissionWait(System.Diagnostics.Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds);
         if (lease.IsAcquired) return await next(context);
         context.HttpContext.Response.Headers.RetryAfter = "1";
         return Results.StatusCode(StatusCodes.Status429TooManyRequests);

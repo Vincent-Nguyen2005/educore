@@ -90,7 +90,7 @@ try
     if (targets.Count != count) throw new Exception($"Seeded {targets.Count} attempts, expected {count}");
     var maxConcurrent = seconds <= 5 ? 2000 : 200;
     using var client = new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = maxConcurrent, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
-    { BaseAddress = new Uri("http://127.0.0.1:8082"), Timeout = TimeSpan.FromSeconds(30) };
+    { BaseAddress = new Uri(Environment.GetEnvironmentVariable("EDUCORE_LOAD_BASE_URL") ?? "http://127.0.0.1:8082"), Timeout = TimeSpan.FromSeconds(30) };
     var json = JsonSerializer.Serialize(new Dictionary<string, string> { [questionId.ToString()] = "4" });
     var latency = new double[count];
     var codes = new int[count];
