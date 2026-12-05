@@ -29,7 +29,7 @@ try {
     $tokenB = $adminB.Data.access_token
     $catalog = Api 'GET' '/api/plugins/catalog' 'a' $null $tokenA
     if ($catalog.Status -ne 200 -or -not (@($catalog.Data) | Where-Object { $_.id -eq 'notification' -and $_.approved })) { throw 'Approved plugin catalog missing' }
-    $apiBefore = docker inspect -f '{{.Id}}' neducore-net-api-1
+    $apiBefore = docker inspect -f '{{.Id}}' educore-net-api-1
     $initial = Api 'GET' '/api/plugins/' 'a' $null $tokenA
     if (@($initial.Data) | Where-Object { $_.pluginId -eq 'notification' -and $_.state -ne 'Uninstalled' }) {
         $null = Api 'DELETE' '/api/plugins/notification' 'a' $null $tokenA
@@ -49,7 +49,7 @@ try {
             Start-Sleep -Milliseconds 500
         }
         if (-not $delivery -or $delivery.status -ne 'Delivered') { throw "Notification delivery failed: $($delivery.status)" }
-        $events = @(docker exec neducore-net-notification-plugin-1 cat /data/notifications.jsonl) | ForEach-Object { $_ | ConvertFrom-Json }
+        $events = @(docker exec educore-net-notification-plugin-1 cat /data/notifications.jsonl) | ForEach-Object { $_ | ConvertFrom-Json }
         if (@($events | Where-Object { $_.ReceiptId -eq $eventA.ReceiptId -and $_.TenantId -eq $adminA.Data.tenantId }).Count -ne 1) { throw 'Plugin did not persist exactly one tenant A event' }
         $disabled = Api 'POST' '/api/plugins/notification/disable' 'a' $null $tokenA
         if ($disabled.Status -ne 200 -or $disabled.Data.state -ne 'Disabled') { throw 'Disable failed' }
@@ -64,11 +64,11 @@ try {
             }
             if (-not $processed) { throw 'Submission processing was blocked by plugin state' }
         }
-        $events = @(docker exec neducore-net-notification-plugin-1 cat /data/notifications.jsonl) | ForEach-Object { $_ | ConvertFrom-Json }
+        $events = @(docker exec educore-net-notification-plugin-1 cat /data/notifications.jsonl) | ForEach-Object { $_ | ConvertFrom-Json }
         if (@($events | Where-Object { $_.ReceiptId -in @($afterDisable.ReceiptId,$eventB.ReceiptId) }).Count -ne 0) { throw 'Disabled or other-tenant event reached plugin' }
         $removed = Api 'DELETE' '/api/plugins/notification' 'a' $null $tokenA
         if ($removed.Status -ne 200 -or $removed.Data.state -ne 'Uninstalled') { throw 'Uninstall failed' }
-        $apiAfter = docker inspect -f '{{.Id}}' neducore-net-api-1
+        $apiAfter = docker inspect -f '{{.Id}}' educore-net-api-1
         if ($apiBefore -ne $apiAfter) { throw 'Core API container restarted during plugin lifecycle' }
         $result = @{ plugin='notification'; tenantA=$adminA.Data.tenantId; installed=$true; enabled=$true; deliveredReceipt=$eventA.ReceiptId; disabled=$true; disabledReceipt=$afterDisable.ReceiptId; tenantBReceipt=$eventB.ReceiptId; uninstalled=$true; coreContainerUnchanged=$true; duplicateDeliveries=0 }
         $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root "results/qa04-plugin-$(Get-Date -Format 'yyyyMMdd-HHmmss').json")

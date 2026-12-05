@@ -20,7 +20,7 @@ try {
             throw 'Fault worker did not crash at the selected checkpoint'
         }
         $query = 'SELECT r."Status",s."Status",(SELECT count(*) FROM public.exam_submissions WHERE "AttemptId"=''{0}''),(SELECT count(*) FROM public.submission_receipts WHERE "SubmissionId"=s."Id") FROM public.submission_receipts r JOIN public.exam_submissions s ON (r."TenantId",r."SubmissionId")=(s."TenantId",s."Id") WHERE r."Id"=''{1}'';' -f $fixture.attemptId,$receipt.id
-        $afterCrash = ($query | docker exec -i neducore-net-db-1 psql -U postgres -d educore_net -tA | Select-Object -Last 1)
+        $afterCrash = ($query | docker exec -i educore-net-db-1 psql -U postgres -d educore_net -tA | Select-Object -Last 1)
         if ($LASTEXITCODE -ne 0) { throw 'Cannot query receipt after fault' }
         $fields = $afterCrash -split '\|'
         $expectedReceipt = if ($Stage -eq 'BeforeCommit') { 'Accepted' } else { 'Processed' }
@@ -35,7 +35,7 @@ try {
     }
     $final = ''
     for ($i = 0; $i -lt 60; $i++) {
-        $final = ($query | docker exec -i neducore-net-db-1 psql -U postgres -d educore_net -tA | Select-Object -Last 1)
+        $final = ($query | docker exec -i educore-net-db-1 psql -U postgres -d educore_net -tA | Select-Object -Last 1)
         if ($final -eq 'Processed|Processed|1|1') { break }
         Start-Sleep -Seconds 1
     }

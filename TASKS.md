@@ -132,3 +132,20 @@ Lệnh đã chạy: `dotnet build EduCore.slnx --no-restore`, `dotnet test EduCo
 | Panel QA-01 trên trang admin | **Done (local)** | Polling số liệu tiến độ mỗi giây từ tệp kết quả chỉ đọc; TenantAdmin only, A/B 403, anonymous 401; headless Edge đã hiển thị run `27b9428742f2`. Xem `docs/admin-live-load-demo-2026-12-05.md`. |
 | QA-01 8.000/5s | **Fail** | Run `27b9428742f2`: 3.320 request bắt đầu/5s, 128 ACK/5s, 4.243 ACK cuối lượt, 3.757 lỗi, p95 25.034,63ms, 12 commit không có ACK phía client, 0 mất receipt đã ACK/0 trùng. Test runner exit 0 chỉ là hoàn tất đo; không phải scenario PASS. |
 | Slide và DOCX | **Done cho bản cập nhật nội dung** | `deliverables/EduCore_Slide_2026-12-05.pptx` và `deliverables/EduCore_Giai_phap_bai_toan_2026-12-05.docx` phản ánh mã dashboard và số liệu run mới. PowerPoint xuất PDF 19 slide, trang 18 có ảnh panel admin thật; trang 16–18 không tràn chữ. Word mở lại DOCX thành công, 5 trang/1.955 từ. |
+
+## Admin web, audit và tối ưu burst — 05/12/2026
+
+Branch `feat/admin-audit-and-burst`. Số liệu chi tiết: `docs/perf-log.md`.
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| A. `/api/me`, header tài khoản, đăng xuất, xử lý 401/hết hạn | **Done (local)** | `tests/integration-admin-audit-dotnet.ps1` 21 assertion PASS (anonymous 401, Student 403, A chỉ thấy A, token A + header B 403); browser test thấy header, badge tenant, đếm ngược token. |
+| A. `admin_audit_log` FORCE RLS + trang nhật ký | **Done (local)** | Migration 009, chỉ cho ghi thêm với `educore_app`; ghi audit cho login, CRUD sinh viên, công thức điểm (version cũ/mới, rollback), plugin; trang tự làm mới mỗi 5s; toast `Đã lưu • nhật ký #id`. RLS 28 assertion trên 18 bảng PASS. Browser test: dòng audit xuất hiện sau khoảng 5,5s. |
+| A. Công thức điểm / plugin / nút cách ly trên web | **Done (local)** | "Tính thử" A = 8,2 (browser test); B = 8,3 (integration grading); cài/bật/tắt/gỡ plugin qua UI; nút cách ly ra 403 → ĐẠT. |
+| B. Metric hot path | **Done** | `SUBMIT_METRICS`/`OUTBOX_METRICS` mỗi giây, docker stats, `pg_stat_statements`. |
+| QA-01 8.000/5s | **Fail / In Progress** | Baseline 1.316 ACK trong 5s, p95 1.022 ms → tốt nhất 7.410 ACK trong 5s, p95 470 ms; lượt lặp lại 6.582, p95 1.012 ms. 8.000/8.000 ACK, 0 mất/trùng/không ACK ở mọi lượt. Nút thắt còn lại: CPU PostgreSQL trên host 12 luồng dùng chung. |
+| QA-01 8.000/55s | **Pass (local)** | Run `1b8207c3ecb0`: p95 12,4 ms, 8.000 ACK trước 60s. |
+| C4 autosave write-behind Redis | **Done (local)** | `tests/integration-autosave-redis-dotnet.ps1` PASS, gồm cả cách ly key A/B. |
+| C5 ACK mơ hồ | **Done (local)** | `GET /api/receipts/by-key/{key}`, retry cùng key trong `StudentExam.tsx`, đối chiếu by-key trong load test (`persistedNotTraceableByKey` = 0). Chưa có browser test cho nhánh mất mạng giữa lúc submit. |
+| D. Noisy neighbor | **Fail / In Progress** | Quota tenant + trần chung; A p95 4,8× → 2,4× (FAIL) rồi 0,7× (ĐẠT) ở lượt lặp; chưa ổn định. |
+| PgBouncer | Not done | Đã cân nhắc; pool không phải nút thắt theo số đo. Tenant context dùng `set_config(..., true)` (tương đương SET LOCAL) nên vẫn tương thích. |

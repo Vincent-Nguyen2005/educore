@@ -120,3 +120,17 @@ Run `1b8207c3ecb0` (cấu hình C6): 7.999 ACK trong 55s, 8.000 trước 60s, p5
 | p95 | 1.022 ms | 470 ms | 1.012 ms |
 | Mất / trùng / không ACK | 0/0/0 | 0/0/0 | 0/0/0 |
 | Kết luận | FAIL | FAIL | FAIL |
+
+## Giai đoạn D — noisy neighbor
+
+Thay đổi: `SubmissionConcurrency` có hai tầng. Tầng 1 là quota đồng thời riêng cho từng tenant (`SubmissionAdmission:Tenants:{slug}:PermitLimit`). Tầng 2 là trần chung `SubmissionAdmission:GlobalPermitLimit`, đặt thấp hơn pool DB; chỉ request đã có lease của tenant mới được tranh trần chung, nên burst của một tenant không bao giờ lấy quá quota của nó. Cả hai tầng dùng chung `QueueTimeoutMs` → 429 + `Retry-After`. Cấu hình khi đo (mỗi replica, 2 replica): A 40, B 4, trần chung 40, pool 50. Token bucket của từng tenant vẫn đứng trước.
+
+Kịch bản: `tests/benchmark-noisy-neighbor.ps1`, A 100 lượt/10s cùng B 2.000 lượt/10s, hai bên bắt đầu cùng một mốc UTC. Mục tiêu: p95 của A ≤ 2 lần p95 khi A chạy riêng.
+
+| Run | Cấu hình | p95 A riêng | p95 A khi có B | Tỉ lệ | B ACK / p95 | Mất/trùng/không ACK | Kết quả |
+|---|---|---|---|---|---|---|---|
+| `399e18e21762` / `32662230889b` | sau C6, B 16 permit, không có trần chung | 12,60 ms | 60,46 ms | 4,8× | 2.000 / 67,1 ms | 0/0/0 | FAIL |
+| `9a2e98d45f7a` / `9686bd39895f` | D: B 4/replica, trần chung 40 | 15,95 ms | 38,52 ms | 2,4× | 2.000 / 35,9 ms | 0/0/0 | FAIL |
+| `c77674ab9f19` | D, lặp lại | 15,95 ms | 11,78 ms | 0,7× | 2.000 / 10,7 ms | 0/0/0 | ĐẠT |
+
+Kết luận D: **chưa ổn định**, đạt 1/2 lượt. Mẫu của A chỉ có 100 request nên p95 là giá trị lớn thứ 5 và rất nhạy với nhiễu. Theo số đo, phần ảnh hưởng còn lại tới A là tranh chấp CPU của PostgreSQL và host (B cùng worker xử lý receipt của B). Cổng admission không cô lập được CPU của DB. Cần thêm: tăng số mẫu của A, cô lập tài nguyên DB theo tenant (pool/instance riêng cho tenant lớn), đo trên hạ tầng mục tiêu. Số baseline 55 ms / 1,64 s trong báo cáo cũ được đo trên máy khác; không so trực tiếp.

@@ -31,3 +31,14 @@ Local API test: Tenant A student count changed 16,049 → 16,050 after creating 
 The browser quota check uses actual browser storage exhaustion plus a deterministic write-failure injection for the exam key. It does not prove IndexedDB quota behavior. The test leaves the original user PPTX unchanged and does not claim AWS deployment or production SLA. No peer review by an independent group was performed in this session.
 
 Final `docker compose ps` check: local .NET API, web, worker, publisher, PostgreSQL, RabbitMQ, Redis and notification plugin were Up; PostgreSQL, RabbitMQ, Redis and the plugin reported healthy. The original Python prototype containers also remained Up. Git changes were left uncommitted.
+
+## Bổ sung chiều 05/12/2026 — web admin, audit, burst, noisy neighbor
+
+Branch `feat/admin-audit-and-burst`; stack local dựng mới trên máy Windows 12 luồng (database mới, khác máy của các run cũ). Chi tiết và file thô: [perf-log](perf-log.md).
+
+- `/api/me` và `/api/admin/audit`: 21 assertion integration PASS; RLS mở rộng lên 18 bảng, 28 assertion PASS (`admin_audit_log` không đọc chéo được, chặn DELETE/UPDATE và INSERT chéo tenant).
+- Key Redis autosave mới `tenant:{tenantId}:student:{studentId}:attempt:{attemptId}`: tenant A không đọc/ghi được key của B qua API (403/404), không có key nào của A dưới prefix B.
+- QA-01 8.000/5s: **vẫn FAIL**. Lần tốt nhất 7.410/8.000 ACK trong 5s, p95 470 ms; lượt lặp lại 6.582 và p95 1.012 ms; 0 mất/trùng/không ACK. Panel admin giữ nguyên logic nhãn ("Đạt mục tiêu" chỉ khi đủ 8.000 ACK trong 5s, p95 < 1s và đối chiếu DB sạch).
+- QA-01 8.000/55s: PASS, p95 12,4 ms.
+- Noisy neighbor: A p95 khi có B gấp 2,4 lần rồi 0,7 lần baseline ở hai lượt sau thay đổi; chưa ổn định.
+
