@@ -19,6 +19,11 @@ function Api {
         return @{ Status = [int]$_.Exception.Response.StatusCode; Data = $null }
     }
 }
+# Provision Tenant C through the operator CLI (idempotent: a rerun keeps the same tenant and admin).
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\scripts\provision-tenant.ps1') -Slug c -AdminEmail 'admin-c@example.local' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Provisioning tenant C failed' }
+$values = @{}
+Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\.env.dotnet') | ForEach-Object { $parts = $_ -split '=', 2; if ($parts.Count -eq 2) { $values[$parts[0]] = $parts[1] } }
 $login = $null
 for ($i = 0; $i -lt 20; $i++) {
     $login = Api 'POST' '/api/auth/login' 'c' @{ Email = 'admin-c@example.local'; Password = $values.TENANT_C_ADMIN_PASSWORD } ''

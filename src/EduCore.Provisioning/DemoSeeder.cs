@@ -285,6 +285,9 @@ public static class DemoSeeder
                         ("t", t), ("s", sid), ("st", studentIds[i]), ("at", opened.AddSeconds(20)));
         }
         await Exec(db, tx, "INSERT INTO public.risk_rules (tenant_id) VALUES (@t)", ("t", t));
+        // Demo state for the microkernel story: school A has the QR attendance plugin enabled, school B does not.
+        if (plan.Slug == "a")
+            await Exec(db, tx, "INSERT INTO public.tenant_plugins (\"TenantId\",\"PluginId\",\"State\") SELECT @t,'attendance-qr','Enabled' WHERE EXISTS (SELECT 1 FROM public.plugin_catalog WHERE \"Id\"='attendance-qr' AND \"Approved\")", ("t", t));
     }
 
     private static async Task<object?> Scalar(NpgsqlConnection db, NpgsqlTransaction tx, string sql)

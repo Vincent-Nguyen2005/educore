@@ -48,6 +48,15 @@ $student25 = Login 'a' 'sv25@a.edu.vn' $secrets.DEMO_STUDENT_PASSWORD
 $studentB = Login 'b' 'sv01@b.edu.vn' $secrets.DEMO_STUDENT_PASSWORD
 
 # ---------------- (1) expression formulas ----------------
+# Each school's live formula is its own expression (other suites may have published a weights-only version since the
+# last reset): publish the demo expression as a new version through the admin API if it is not live.
+foreach ($pair in @(@('a', $admin, '0.2*CC + 0.3*GK + 0.5*CK'), @('b', $adminB, 'CK < 3 ? 0 : 0.1*CC + 0.3*GK + 0.6*CK'))) {
+    $live = (Preview $pair[0] $pair[1] 8 7 9).Data
+    if ($live.expression -ne $pair[2]) {
+        $v = Api 'POST' '/api/grading/formulas' $pair[0] @{ expression = $pair[2] } $pair[1]
+        $null = Api 'POST' "/api/grading/formulas/$($v.Data.version)/publish" $pair[0] $null $pair[1]
+    }
+}
 $pa = Preview 'a' $admin 8 7 9; $pb = Preview 'b' $adminB 8 7 9
 Check ($pa.Data.total -eq 8.2 -and $pb.Data.total -eq 8.3) "8/7/9 -> A $($pa.Data.total) ($($pa.Data.expression)), B $($pb.Data.total) ($($pb.Data.expression))"
 Check ($pa.Data.expression -ne $pb.Data.expression) 'tenants A and B use different formula expressions'

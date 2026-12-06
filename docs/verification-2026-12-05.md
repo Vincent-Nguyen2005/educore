@@ -42,3 +42,33 @@ Branch `feat/admin-audit-and-burst`; stack local dựng mới trên máy Windows
 - QA-01 8.000/55s: PASS, p95 12,4 ms.
 - Noisy neighbor: A p95 khi có B gấp 2,4 lần rồi 0,7 lần baseline ở hai lượt sau thay đổi; chưa ổn định.
 
+
+## Bổ sung 06/12/2026 — P0–P5 (branch `feat/admin-audit-and-burst`)
+
+Stack local, Windows 12 luồng logic, Docker Desktop. Commit: P0 `542dde4`, P1 `10f145f`, P2 `0ac4b7b`, P3 `438155d`,
+P4 `9e4fc52`, P5 `2fa136b`. Mọi số dưới đây lấy từ file trong `results/`.
+
+| Hạng mục | Lệnh | Kết quả | Trạng thái |
+|---|---|---|---|
+| Dữ liệu demo | `scripts/reset-demo-data.ps1` | Mỗi trường 30 SV, 3 GV, 3 học phần, 2 lớp, bài thi mở 10 câu, bài thi đóng 18 bài có điểm; công thức v1 A `0.2*CC + 0.3*GK + 0.5*CK`, B `CK < 3 ? 0 : 0.1*CC + 0.3*GK + 0.6*CK` | Đạt |
+| P1 nghiệp vụ học tập | `tests/integration-learning-dotnet.ps1`; `tests/run-learning-browser.ps1` | 73 assertion PASS; browser: chấm tự động 1/1, ô bảng điểm 10 | Đạt |
+| P2 công thức biểu thức / plugin QR / SSO | `tests/integration-p2-dotnet.ps1`; `tests/run-learning-browser.ps1 -Flow p2-flow` | 53 assertion PASS; plugin treo: mở phiên 504 sau 3.028 ms, nộp bài 202 sau 133 ms; IdP-A vào B 401; browser SSO → QR → SV điểm danh → 1/30 | Đạt |
+| P3 autosave client | `tests/run-browser-autosave-lag.ps1` | 30 câu/30 s, 0 lần thiếu bản lưu cục bộ, độ trễ server tối đa 4 s | Đạt |
+| P3 restart | `tests/reliability-restart.ps1` | 200 SV × 1 câu/s; restart API/worker/Redis; 0 autosave đã ACK bị mất; tối đa 14,02 s chỉ nằm trên thiết bị; 200/200 biên nhận, 0 mất/trùng; API phục hồi 4,65 s | Đạt |
+| QA-02 đóng/mở trình duyệt | `tests/run-browser-close-reopen.ps1` | Shell và bản nháp offline còn; sau đăng nhập lại tự mở lượt thi, khôi phục đáp án; 1 submission/1 receipt | Đạt cho luồng có đăng nhập lại online |
+| P4 chi phí | `tests/cost-per-tenant.ps1` | Biên/tenant nhỏ: RAM ≈ 2,4 MiB, DB ≈ 0,05 MiB, 0 kết nối cố định, 0 migration; p95 10,6 ms ở cả 2 và 12 tenant. Database-per-tenant: 1,69 MiB/kết nối, 8,58 MiB/DB, 3,37 s migrate/DB. Xem `docs/cost-model.md` | Đạt (đo local) |
+| P5 QA-01 8.000/5s × 3 | `tests/p5-repeat.ps1`, `tests/run-load-dotnet.ps1` | Generator 4 CPU: trung vị 1.983 ACK ≤ 5 s; 8 CPU: 2.944; không giới hạn: 7.494 (6.779–7.957), p95 164–865 ms; 0/9 lượt đạt; 0 mất/trùng | **Chưa đạt** |
+| P5 noisy neighbour × 3 | `tests/p5-repeat.ps1 -SkipBurst` | Tỷ lệ p95 A có B / A riêng: trung vị 2,03× (1,06–3,24×); B 2.000/2.000; 0 mất/trùng | **Một phần** |
+
+Lỗi tìm thấy và đã sửa trong đợt này:
+
+- Autosave client: interval đồng bộ bị tạo lại sau mỗi câu trả lời, nên SV trả lời nhanh hơn 5 s/câu không được đồng bộ.
+- Tenant catalog refresh lỗi khi `Minimum Pool Size` của API > 5. Tenant mới provision sau khi API khởi động không được
+  nhận, và lần chạy reliability đầu thất bại vì lỗi này. File kết quả của lần chạy đó được giữ với tên
+  `invalid-run-stale-tenant-catalog-*.json`.
+- Sau P1, trang SV không tự mở lại lượt thi đang làm và không liệt kê bài thi ngoài lớp có lượt thi trực tiếp (QA-02).
+- Bộ test tích hợp: test provisioning giả định tenant C có sẵn; test P2 phụ thuộc thứ tự với test grading; suite gọi
+  worker-fault thiếu tham số `-Stage`. Cả ba đã sửa.
+
+Giới hạn còn lại: QA-01 burst 8.000/5s chưa đạt ở bất kỳ lượt nào; generator chạy chung máy với stack. Noisy neighbour
+chưa ổn định dưới 2×. Chưa có restore theo tenant. Ngưỡng tách tenant lớn trong `docs/cost-model.md` mới là đề xuất.

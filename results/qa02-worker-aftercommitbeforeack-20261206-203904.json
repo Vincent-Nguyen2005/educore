@@ -1,0 +1,10 @@
+{
+    "stage":  "AfterCommitBeforeAck",
+    "duplicateSubmissions":  0,
+    "attemptId":  "f4ce0f0d-f3e2-472f-bcf1-235d8b05ea94",
+    "checkpointSeen":  true,
+    "afterCrash":  "Processed|Processed|1|1",
+    "receiptId":  "58a79056-d11f-4d75-8686-312903f76f3e",
+    "afterRecovery":  "Processed|Processed|1|1",
+    "recoverySeconds":  1.52
+}
