@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 
 type Session = { token: string; tenant: string; role: string; tenantId: string; studentId: string | null }
 type Option = { key: string; text: string }
@@ -126,15 +126,27 @@ export default function StudentExam({ session, onLogout, initialAttemptId, embed
     setStatus('Đã đồng bộ câu trả lời lên máy chủ.')
   }, [view, draft, synced, serverClosed, session.token, session.tenant])
 
+  // Server sync runs on a fixed 5 s tick that is NOT reset by new answers (a student answering every few seconds must
+  // still be synced: worst-case server lag <= 5 s + request time, well under the 15 s target). The latest saveServer
+  // is read through a ref; a single request is in flight at a time.
+  const saveRef = useRef(saveServer)
+  useEffect(() => { saveRef.current = saveServer }, [saveServer])
+  const inFlight = useRef(false)
+  const attemptKey = view?.attempt.id
   useEffect(() => {
-    if (!view || draft.sequence <= synced || serverClosed) return
-    const retry = () => saveServer().catch((e: Error) => setStatus(
-      e.message.includes('Máy chủ') || e.message.includes('Bản trả lời')
-        ? e.message : 'Mất kết nối; câu trả lời vẫn lưu trên thiết bị và sẽ thử lại.'))
-    const timer = setInterval(retry, 5000)
-    window.addEventListener('online', retry)
-    return () => { clearInterval(timer); window.removeEventListener('online', retry) }
-  }, [view, draft, synced, serverClosed, saveServer])
+    if (!attemptKey || serverClosed) return
+    const tick = () => {
+      if (inFlight.current) return
+      inFlight.current = true
+      saveRef.current().catch((e: Error) => setStatus(
+        e.message.includes('Máy chủ') || e.message.includes('Bản trả lời')
+          ? e.message : 'Mất kết nối; câu trả lời vẫn lưu trên thiết bị và sẽ thử lại.'))
+        .finally(() => { inFlight.current = false })
+    }
+    const timer = setInterval(tick, 5000)
+    window.addEventListener('online', tick)
+    return () => { clearInterval(timer); window.removeEventListener('online', tick) }
+  }, [attemptKey, serverClosed])
 
   useEffect(() => {
     if (!view || !draft.receiptId) return

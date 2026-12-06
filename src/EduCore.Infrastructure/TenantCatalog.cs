@@ -21,7 +21,9 @@ public sealed class TenantCatalog
         var configured = configuration.GetConnectionString("EduCore");
         if (!string.IsNullOrWhiteSpace(configured))
         {
-            var builder = new NpgsqlConnectionStringBuilder(configured) { MaxPoolSize = 5 };
+            // Small dedicated pool for the catalog refresh; MinPoolSize must be reset or a large API minimum (e.g. 20)
+            // makes the builder invalid and the refresh silently keeps a stale catalog (new tenants never resolve).
+            var builder = new NpgsqlConnectionStringBuilder(configured) { MaxPoolSize = 5, MinPoolSize = 0 };
             _connectionString = builder.ConnectionString;
         }
     }

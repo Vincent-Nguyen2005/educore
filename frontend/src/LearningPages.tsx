@@ -334,11 +334,21 @@ export function RiskPage({ session, role }: { session: AuthSession; role: string
 type MyExam = { examId: string; title: string; classCode: string; opensAt: string; closesAt: string; durationMinutes: number; attemptId: string | null; status: string | null; open: boolean; score: number | null; maxScore: number | null; graded: boolean }
 type MyClass = { id: string; code: string; name: string; courseTitle: string; lecturerName: string | null }
 
+function resumableAttempt(session: AuthSession & { studentId: string | null }): string | null {
+  try {
+    const pointer = JSON.parse(localStorage.getItem(`educore:last-attempt:${session.tenantId}:${session.studentId}`) || 'null') as { examId: string; attemptId: string } | null
+    if (!pointer?.attemptId) return null
+    const draft = JSON.parse(localStorage.getItem(`educore:exam:${session.tenantId}:${session.studentId}:${pointer.examId}:${pointer.attemptId}`) || 'null') as { sequence?: number; receiptId?: string } | null
+    return draft && !draft.receiptId && (draft.sequence ?? 0) > 0 ? pointer.attemptId : null
+  } catch { return null }
+}
+
 export function StudentHome({ session, email, onLogout, extraTabs }: { session: AuthSession & { role: string; studentId: string | null }; email: string; onLogout: () => void; extraTabs?: { key: string; label: string; render: () => ReactNode }[] }) {
   const [tab, setTab] = useState('exams')
   const [exams, reloadExams, examError] = useLoad(() => apiJson<MyExam[]>(session, '/my/exams'), [session])
   const [classes] = useLoad(() => apiJson<MyClass[]>(session, '/my/classes'), [session])
-  const [attempt, setAttempt] = useState<string | null>(null)
+  // After a crash / browser restart, reopen the attempt that was in progress on this device (its draft is local).
+  const [attempt, setAttempt] = useState<string | null>(() => resumableAttempt(session))
   useEffect(() => { if (tab !== 'exams' || attempt) return; const t = setInterval(() => { if (!document.hidden) void reloadExams() }, 4000); return () => clearInterval(t) }, [tab, attempt, reloadExams])
   const tabs = [['exams', 'Bài thi'], ['assignments', 'Bài tập'], ['materials', 'Tài liệu'], ...(extraTabs ?? []).map(x => [x.key, x.label])]
   return <main className="content" style={{ maxWidth: 980, margin: 'auto' }}>

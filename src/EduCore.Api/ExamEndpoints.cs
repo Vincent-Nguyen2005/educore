@@ -307,7 +307,12 @@ public static class ExamEndpoints
                 var exams = await (from e in db.Exams join en in db.Enrollments on e.ClassId equals en.ClassId
                                    join c in db.ClassSections on e.ClassId equals c.Id
                                    where en.StudentId == studentId && e.Published orderby e.ClosesAt
-                                   select new { e.Id, e.Title, e.OpensAt, e.ClosesAt, e.DurationMinutes, classCode = c.Code }).ToListAsync(ct);
+                                   select new { e.Id, e.Title, e.OpensAt, e.ClosesAt, e.DurationMinutes, classCode = (string?)c.Code }).ToListAsync(ct);
+                // Exams outside a class section where staff opened an attempt for this student directly are listed too.
+                var direct = await (from a in db.ExamAttempts join e in db.Exams on a.ExamId equals e.Id
+                                    where a.StudentId == studentId && e.ClassId == null && e.Published
+                                    select new { e.Id, e.Title, e.OpensAt, e.ClosesAt, e.DurationMinutes, classCode = (string?)null }).ToListAsync(ct);
+                exams = exams.Concat(direct).DistinctBy(e => e.Id).OrderBy(e => e.ClosesAt).ToList();
                 var ids = exams.Select(e => e.Id).ToList();
                 var attempts = await db.ExamAttempts.Where(a => a.StudentId == studentId && ids.Contains(a.ExamId)).ToDictionaryAsync(a => a.ExamId, ct);
                 foreach (var e in exams.Where(e => !attempts.ContainsKey(e.Id) && e.OpensAt <= now && e.ClosesAt > now))
