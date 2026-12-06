@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react'
 import AcademicCatalog from './AcademicCatalog'
 import { ClassesPage, ExamsPage, GradebookPage, RiskPage, StudentHome } from './LearningPages'
 import LiveDashboard from './LiveDashboard'
+import { StudentAttendance } from './Attendance'
 import AdminHeader from './AdminHeader'
 import AuditLog from './AuditLog'
 import { GradingPanel, IsolationCheck, PluginPanel } from './AdminTools'
@@ -99,6 +100,18 @@ function App() {
     return () => { cancelled = true }
   }, [session, reload])
 
+  type LoginResult = { access_token: string; role: string; expires_in: number; tenantId: string; studentId: string | null; email?: string }
+  const completeLogin = useCallback((data: LoginResult, loginTenant: string, loginEmail: string) => {
+    if (!['TenantAdmin', 'Registrar', 'Lecturer', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
+    if (data.role === 'Student' && !data.studentId) throw new Error('Tài khoản sinh viên chưa được liên kết hồ sơ.')
+    const active = { token: data.access_token, tenant: loginTenant, role: data.role, tenantId: data.tenantId, studentId: data.studentId }
+    if (data.role === 'Student') sessionStorage.setItem('educore:student-session', JSON.stringify({ session: active, email: loginEmail, expiresAt: Date.now() + data.expires_in * 1000 }))
+    else sessionStorage.removeItem('educore:student-session')
+    setTenant(loginTenant); setEmail(loginEmail)
+    setSection(data.role === 'Lecturer' ? 'classes' : 'dashboard')
+    setSession(active)
+  }, [])
+
   async function login(event: FormEvent) {
     event.preventDefault()
     setBusy(true); setError('')
@@ -109,18 +122,48 @@ function App() {
         body: JSON.stringify({ email, password }),
       })
       if (!response.ok) throw new Error(response.status === 401 ? 'Email hoặc mật khẩu không đúng.' : `Đăng nhập thất bại (HTTP ${response.status}).`)
-      const data: { access_token: string; role: string; expires_in: number; tenantId: string; studentId: string | null } = await response.json()
-      if (!['TenantAdmin', 'Registrar', 'Lecturer', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
+      const data: LoginResult = await response.json()
       setPassword('')
-      if (data.role === 'Student' && !data.studentId) throw new Error('Tài khoản sinh viên chưa được liên kết hồ sơ.')
-      const active = { token: data.access_token, tenant, role: data.role, tenantId: data.tenantId, studentId: data.studentId }
-      if (data.role === 'Student') sessionStorage.setItem('educore:student-session', JSON.stringify({ session: active, email, expiresAt: Date.now() + data.expires_in * 1000 }))
-      else sessionStorage.removeItem('educore:student-session')
-      setSection(data.role === 'Lecturer' ? 'classes' : 'dashboard')
-      setSession(active)
+      completeLogin(data, tenant, email)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
+
+  // OIDC (implicit, id_token) against the school's own IdP. The tenant comes from the login form; the API checks that the
+  // token's issuer and client belong to that tenant, so an IdP-A token cannot sign in to school B.
+  async function ssoLogin() {
+    setBusy(true); setError('')
+    try {
+      const response = await fetch('/api/auth/sso/config', { headers: { 'X-Tenant-Slug': tenant } })
+      if (!response.ok) throw new Error(`Không lấy được cấu hình SSO (HTTP ${response.status}).`)
+      const config: { enabled: boolean; authorizeUrl?: string; clientId?: string } = await response.json()
+      if (!config.enabled || !config.authorizeUrl || !config.clientId) throw new Error('Trường này chưa cấu hình đăng nhập SSO.')
+      const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+      const state = random(), nonce = random()
+      sessionStorage.setItem('educore:sso', JSON.stringify({ tenant, state, nonce }))
+      const query = new URLSearchParams({ client_id: config.clientId, redirect_uri: `${location.origin}/`, response_type: 'id_token', state, nonce })
+      location.assign(`${config.authorizeUrl}?${query}`)
+    } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+
+  useEffect(() => {
+    if (!location.hash.includes('id_token=')) return
+    const params = new URLSearchParams(location.hash.slice(1))
+    history.replaceState(null, '', location.pathname)
+    const raw = sessionStorage.getItem('educore:sso')
+    sessionStorage.removeItem('educore:sso')
+    const pending: { tenant: string; state: string; nonce: string } | null = raw ? JSON.parse(raw) : null
+    if (!pending || params.get('state') !== pending.state) { setError('Phiên SSO không hợp lệ (state không khớp).'); return }
+    setBusy(true)
+    fetch('/api/auth/sso/callback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Tenant-Slug': pending.tenant },
+      body: JSON.stringify({ idToken: params.get('id_token'), nonce: pending.nonce }),
+    }).then(async response => {
+      if (!response.ok) throw new Error(response.status === 401 ? 'Tài khoản trường không được chấp nhận cho trường này.' : `Đăng nhập SSO thất bại (HTTP ${response.status}).`)
+      const data: LoginResult = await response.json()
+      completeLogin(data, pending.tenant, data.email ?? '')
+    }).catch((e: Error) => setError(e.message)).finally(() => setBusy(false))
+  }, [completeLogin])
 
   async function saveStudent(event: FormEvent) {
     event.preventDefault()
@@ -188,10 +231,13 @@ function App() {
         {error && <p className="message error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
       </form>
+      <div className="sso-divider"><span>hoặc</span></div>
+      <button type="button" className="secondary sso-button" disabled={busy || !tenant} onClick={ssoLogin}>Đăng nhập bằng tài khoản trường</button>
     </section>
   </main>
 
-  if (session.role === 'Student') return <StudentHome session={session} email={email} onLogout={() => logout()} />
+  if (session.role === 'Student') return <StudentHome session={session} email={email} onLogout={() => logout()}
+    extraTabs={[{ key: 'attendance', label: 'Điểm danh', render: () => <StudentAttendance session={session} /> }]} />
 
   const isAdmin = session.role === 'TenantAdmin'
   const nav: Section[] = session.role === 'Lecturer' ? ['classes', 'exams', 'gradebook', 'risk']

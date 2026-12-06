@@ -153,6 +153,7 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.AttendanceWeight).HasPrecision(5, 2);
             entity.Property(x => x.MidtermWeight).HasPrecision(5, 2);
             entity.Property(x => x.FinalWeight).HasPrecision(5, 2);
+            entity.Property(x => x.Expression).HasMaxLength(500);
         });
         modelBuilder.Entity<GradingAudit>(entity =>
         {
@@ -180,6 +181,8 @@ public sealed class EduCoreDbContext(DbContextOptions<EduCoreDbContext> options,
             entity.Property(x => x.ExtensionPoint).HasMaxLength(64);
             entity.Property(x => x.EndpointKey).HasMaxLength(64);
             entity.Property(x => x.Permission).HasMaxLength(64);
+            entity.Property(x => x.BaseUrl).HasMaxLength(200);
+            entity.Property(x => x.Permissions).HasMaxLength(300);
         });
         modelBuilder.Entity<TenantPlugin>(entity =>
         {

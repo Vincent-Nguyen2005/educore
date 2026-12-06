@@ -5,10 +5,18 @@ namespace EduCore.Domain;
 /// <summary>Evaluates a tenant grading formula version for components CC (attendance), GK (midterm), CK (final), each 0–10.</summary>
 public static class FormulaEngine
 {
-    public static decimal Evaluate(GradingFormula formula, decimal attendance, decimal midterm, decimal final) =>
-        GradingCalculator.Calculate(formula, attendance, midterm, final);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, FormulaExpression> Parsed = new();
 
-    public static string Describe(GradingFormula f) =>
+    /// <summary>Expression formulas (P2) take precedence; older versions fall back to the three weights.</summary>
+    public static decimal Evaluate(GradingFormula formula, decimal attendance, decimal midterm, decimal final)
+    {
+        if (string.IsNullOrWhiteSpace(formula.Expression)) return GradingCalculator.Calculate(formula, attendance, midterm, final);
+        if (!GradingCalculator.ValidScores(attendance, midterm, final)) throw new ArgumentException("Invalid scores");
+        var expression = Parsed.GetOrAdd(formula.Expression, FormulaExpression.Parse);
+        return Math.Clamp(expression.Evaluate(attendance, midterm, final), 0m, 10m);
+    }
+
+    public static string Describe(GradingFormula f) => !string.IsNullOrWhiteSpace(f.Expression) ? f.Expression :
         string.Create(CultureInfo.InvariantCulture, $"{f.AttendanceWeight / 100m:0.##}*CC + {f.MidtermWeight / 100m:0.##}*GK + {f.FinalWeight / 100m:0.##}*CK");
 }
 

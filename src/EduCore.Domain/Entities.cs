@@ -124,6 +124,7 @@ public sealed class GradingFormula
     public decimal AttendanceWeight { get; set; }
     public decimal MidtermWeight { get; set; }
     public decimal FinalWeight { get; set; }
+    public string? Expression { get; set; }
     public bool Published { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
@@ -160,6 +161,9 @@ public sealed class PluginCatalog
     public required string Permission { get; set; }
     public int MinCoreVersion { get; set; }
     public bool Approved { get; set; }
+    public string? BaseUrl { get; set; }
+    public string? Permissions { get; set; }
+    public DateTimeOffset? RegisteredAt { get; set; }
 }
 
 public sealed class TenantPlugin

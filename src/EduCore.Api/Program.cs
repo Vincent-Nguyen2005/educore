@@ -113,6 +113,8 @@ app.MapAdminDashboardEndpoints();
 app.MapAdminAuditEndpoints();
 app.MapLearningEndpoints();
 app.MapStudentExams();
+app.MapAttendanceEndpoints();
+app.MapSsoEndpoints();
 
 app.MapPost("/api/auth/login", async (LoginRequest request, HttpContext http, TenantDbSession session, TenantContext tenant, TokenService tokens, CancellationToken ct) =>
 {

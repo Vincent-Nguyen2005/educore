@@ -1,0 +1,9 @@
+{
+  "id": "attendance-qr",
+  "version": "1.0.0",
+  "name": "Điểm danh QR",
+  "extensionPoint": "attendance.session",
+  "permissions": ["attendance.write", "class.read"],
+  "endpoint": "http://attendance-plugin:8080",
+  "minCoreVersion": 1
+}

@@ -1,13 +1,15 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { apiFetch, apiJson, type AuthSession } from './http'
 
-type Formula = { version: number; attendanceWeight: number; midtermWeight: number; finalWeight: number; published: boolean; createdAt: string }
+type Formula = { version: number; attendanceWeight: number; midtermWeight: number; finalWeight: number; expression: string | null; published: boolean; createdAt: string }
 const SAMPLE = { attendance: 8, midterm: 7, final: 9 }
+const describe = (f: Formula) => f.expression ?? `${f.attendanceWeight / 100}*CC + ${f.midtermWeight / 100}*GK + ${f.finalWeight / 100}*CK`
 
 export function GradingPanel({ session }: { session: AuthSession }) {
   const [formulas, setFormulas] = useState<Formula[]>([])
-  const [weights, setWeights] = useState({ attendanceWeight: 20, midtermWeight: 30, finalWeight: 50 })
-  const [preview, setPreview] = useState<{ version: number; total: number } | null>(null)
+  const [expression, setExpression] = useState('')
+  const [check, setCheck] = useState<{ valid: boolean; error: string | null } | null>(null)
+  const [preview, setPreview] = useState<{ version: number | null; total: number; expression: string } | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -15,50 +17,60 @@ export function GradingPanel({ session }: { session: AuthSession }) {
     const list = await apiJson<Formula[]>(session, '/grading/formulas')
     setFormulas(list)
     const current = list.find(x => x.published)
-    if (current) setWeights({ attendanceWeight: current.attendanceWeight, midtermWeight: current.midtermWeight, finalWeight: current.finalWeight })
+    if (current) setExpression(describe(current))
   }, [session])
   useEffect(() => { reload().catch((e: Error) => setError(e.message)) }, [reload])
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true); setError('')
-    try { await action(); await reload(); setPreview(null) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    try { await action(); await reload(); setPreview(null); setCheck(null) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-
+  async function validate() {
+    try { setCheck(await apiJson(session, '/grading/validate', { method: 'POST', body: JSON.stringify({ expression }) })) } catch (e) { setError((e as Error).message) }
+  }
   async function saveVersion(event: FormEvent) {
     event.preventDefault()
+    const result = await apiJson<{ valid: boolean; error: string | null }>(session, '/grading/validate', { method: 'POST', body: JSON.stringify({ expression }) })
+    setCheck(result)
+    if (!result.valid) return
     await run(async () => {
-      const created = await apiJson<Formula>(session, '/grading/formulas', { method: 'POST', body: JSON.stringify(weights) })
+      const created = await apiJson<Formula>(session, '/grading/formulas', { method: 'POST', body: JSON.stringify({ expression }) })
       await apiJson(session, `/grading/formulas/${created.version}/publish`, { method: 'POST' })
     })
   }
-
-  async function tryScore() {
+  async function tryScore(draft: boolean) {
     setBusy(true); setError('')
-    try { setPreview(await apiJson(session, '/grading/preview', { method: 'POST', body: JSON.stringify(SAMPLE) })) }
-    catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    try {
+      const response = await apiFetch(session, '/grading/preview', { method: 'POST', body: JSON.stringify(draft ? { ...SAMPLE, expression } : SAMPLE) })
+      if (response.status === 400) { setCheck({ valid: false, error: ((await response.json()) as { error: string }).error }); return }
+      if (!response.ok) throw new Error(`Tính thử thất bại (HTTP ${response.status}).`)
+      setPreview(await response.json())
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
 
   const current = formulas.find(x => x.published)
-  const sum = weights.attendanceWeight + weights.midtermWeight + weights.finalWeight
   return <div className="stack">
     <section className="panel"><h2>Công thức điểm hiện hành {current && <span className="count">v{current.version}</span>}</h2>
       {error && <p className="message error" role="alert">{error}</p>}
-      <form className="inline-form" onSubmit={saveVersion}>
-        {([['attendanceWeight', 'Chuyên cần (%)'], ['midtermWeight', 'Giữa kỳ (%)'], ['finalWeight', 'Cuối kỳ (%)']] as const).map(([key, label]) =>
-          <label key={key}>{label}<input type="number" min={0} max={100} step={0.01} required value={weights[key]}
-            onChange={e => setWeights({ ...weights, [key]: Number(e.target.value) })} /></label>)}
-        <button className="primary" disabled={busy || sum !== 100}>Lưu thành version mới và áp dụng</button>
+      <p className="muted">Biểu thức an toàn (không chạy mã): biến <code>CC</code> chuyên cần, <code>GK</code> giữa kỳ, <code>CK</code> cuối kỳ (0–10); toán tử <code>+ - * / ( )</code>, so sánh <code>&lt; &lt;= &gt; &gt;= == !=</code>, điều kiện <code>a ? b : c</code>, hàm <code>min</code>, <code>max</code>, <code>round</code>. Ví dụ: <code>CK &lt; 3 ? 0 : 0.1*CC + 0.3*GK + 0.6*CK</code></p>
+      <form className="stack" onSubmit={saveVersion}>
+        <label>Biểu thức<textarea rows={2} required maxLength={500} value={expression} data-testid="formula-expression" onChange={e => { setExpression(e.target.value); setCheck(null) }} style={{ fontFamily: 'monospace', width: '100%' }} /></label>
+        {check && <p className={`message ${check.valid ? 'success' : 'error'}`} data-testid="formula-check">{check.valid ? 'Biểu thức hợp lệ.' : `Không hợp lệ: ${check.error}`}</p>}
+        <div className="inline-form">
+          <button type="button" className="secondary" disabled={busy} onClick={validate}>Kiểm tra</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => tryScore(true)}>Tính thử bản nháp</button>
+          <button className="primary" disabled={busy}>Lưu thành version mới và áp dụng</button>
+        </div>
       </form>
-      {sum !== 100 && <p className="message error">Tổng trọng số phải bằng 100 (hiện {sum}).</p>}
       <div className="try-score">
-        <button className="secondary" disabled={busy || !current} onClick={tryScore}>Tính thử</button>
+        <button className="secondary" disabled={busy || !current} onClick={() => tryScore(false)}>Tính thử</button>
         <span className="muted">Bộ điểm mẫu chung: chuyên cần {SAMPLE.attendance}, giữa kỳ {SAMPLE.midterm}, cuối kỳ {SAMPLE.final}</span>
-        {preview && <strong className="score" data-testid="preview-total">Điểm tổng = {preview.total.toLocaleString('vi-VN')} (v{preview.version})</strong>}
+        {preview && <strong className="score" data-testid="preview-total">Điểm tổng = {preview.total.toLocaleString('vi-VN')} ({preview.version ? `v${preview.version}` : 'bản nháp'})</strong>}
       </div>
     </section>
     <section className="panel"><h2>Lịch sử version</h2>
-      <div className="table-wrap"><table><thead><tr><th>Version</th><th>Chuyên cần</th><th>Giữa kỳ</th><th>Cuối kỳ</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
-        <tbody>{[...formulas].reverse().map(f => <tr key={f.version}><td>v{f.version}</td><td>{f.attendanceWeight}</td><td>{f.midtermWeight}</td><td>{f.finalWeight}</td>
+      <div className="table-wrap"><table><thead><tr><th>Version</th><th>Biểu thức</th><th>Tạo lúc</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+        <tbody>{[...formulas].reverse().map(f => <tr key={f.version}><td>v{f.version}</td><td><code>{describe(f)}</code></td><td>{new Date(f.createdAt).toLocaleString('vi-VN')}</td>
           <td>{f.published ? 'Đang áp dụng' : 'Lưu trữ'}</td>
           <td>{!f.published && <button className="text-button" disabled={busy} onClick={() => run(() => apiJson(session, `/grading/formulas/${f.version}/publish`, { method: 'POST' }))}>
             {current && f.version < current.version ? 'Rollback về version này' : 'Áp dụng'}</button>}</td></tr>)}</tbody></table>
@@ -67,7 +79,7 @@ export function GradingPanel({ session }: { session: AuthSession }) {
   </div>
 }
 
-type CatalogItem = { id: string; version: string; extensionPoint: string; permission: string }
+type CatalogItem = { id: string; version: string; extensionPoint: string; permission: string; permissions?: string | null; baseUrl?: string | null; registeredAt?: string | null }
 type Installed = { pluginId: string; state: string; installedAt: string }
 
 export function PluginPanel({ session }: { session: AuthSession }) {
@@ -92,11 +104,11 @@ export function PluginPanel({ session }: { session: AuthSession }) {
   return <section className="panel"><h2>Plugin của trường</h2>
     <p className="muted">Cài / bật / tắt / gỡ có hiệu lực ngay qua registry; core không cần deploy lại. Chỉ plugin đã được operator duyệt mới xuất hiện.</p>
     {error && <p className="message error" role="alert">{error}</p>}
-    <div className="table-wrap"><table><thead><tr><th>Plugin</th><th>Version</th><th>Extension point</th><th>Quyền</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+    <div className="table-wrap"><table><thead><tr><th>Plugin</th><th>Version</th><th>Extension point</th><th>Quyền</th><th>Endpoint</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
       <tbody>{catalog.map(item => {
         const state = installed.find(x => x.pluginId === item.id)?.state ?? 'Chưa cài'
         const isInstalled = state !== 'Chưa cài' && state !== 'Uninstalled'
-        return <tr key={item.id}><td>{item.id}</td><td>{item.version}</td><td><code>{item.extensionPoint}</code></td><td><code>{item.permission}</code></td>
+        return <tr key={item.id}><td>{item.id}</td><td>{item.version}</td><td><code>{item.extensionPoint}</code></td><td><code>{item.permissions || item.permission}</code></td><td>{item.baseUrl ? <code>{item.baseUrl}</code> : <span className="muted">webhook</span>}</td>
           <td><strong className={`plugin-state state-${state.toLowerCase().replace(/\s+/g, '-')}`}>{pluginStates[state] ?? state}</strong></td><td>
             {!isInstalled && <button className="text-button" disabled={busy} onClick={() => change(item.id, 'install')}>Cài</button>}
             {isInstalled && state !== 'Enabled' && <button className="text-button" disabled={busy} onClick={() => change(item.id, 'enable')}>Bật</button>}

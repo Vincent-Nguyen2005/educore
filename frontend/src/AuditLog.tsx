@@ -6,6 +6,7 @@ type Entry = { id: number; tenantId: string; userId: string; actorEmail: string 
 const labels: Record<string, string> = {
   'auth.login': 'Đăng nhập', 'student.create': 'Tạo sinh viên', 'student.update': 'Sửa sinh viên', 'student.delete': 'Xóa sinh viên',
   'grading.formula.create': 'Tạo công thức điểm', 'grading.formula.publish': 'Áp dụng công thức điểm', 'grading.formula.rollback': 'Rollback công thức điểm',
+  'attendance.session.open': 'Mở phiên điểm danh', 'exam.create': 'Tạo bài thi', 'exam.publish': 'Xuất bản bài thi',
   'plugin.install': 'Cài plugin', 'plugin.enable': 'Bật plugin', 'plugin.disable': 'Tắt plugin', 'plugin.uninstall': 'Gỡ plugin',
 }
 const pluginStates: Record<string, string> = { Installed: 'Đã cài', Enabled: 'Đang bật', Disabled: 'Đã tắt', Uninstalled: 'Đã gỡ' }
@@ -21,7 +22,7 @@ export function summarize(action: string, raw: string): string {
   try { p = JSON.parse(raw) as Json } catch { return raw }
   const str = (v: unknown) => (v === null || v === undefined ? '—' : String(v))
   switch (action) {
-    case 'auth.login': return `Vai trò ${str(p.role)}`
+    case 'auth.login': return p.method === 'sso' ? `Vai trò ${str(p.role)} · SSO qua ${str(p.issuer)}` : `Vai trò ${str(p.role)}`
     case 'student.create': case 'student.delete': return `${str(p.StudentNumber)} – ${str(p.FullName)}`
     case 'student.update': {
       const b = (p.before ?? {}) as Json, a = (p.after ?? {}) as Json

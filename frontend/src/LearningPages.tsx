@@ -1,6 +1,7 @@
 import { FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { apiFetch, apiJson, type AuthSession } from './http'
 import StudentExam from './StudentExam'
+import { LecturerAttendance } from './Attendance'
 
 type Ref = { id: string; code?: string; title?: string; name?: string; fullName?: string; studentNumber?: string }
 type ClassRow = { id: string; code: string; name: string; courseId: string; courseCode: string; courseTitle: string; semesterId: string; semesterName: string; lecturerId: string | null; lecturerName: string | null; students: number }
@@ -85,13 +86,14 @@ export function ClassesPage({ session, role }: { session: AuthSession; role: str
 }
 
 function ClassDetail({ session, cls, isAdmin, canManage, onChanged }: { session: AuthSession; cls: ClassRow; isAdmin: boolean; canManage: boolean; onChanged: () => Promise<void> }) {
-  const [tab, setTab] = useState<'students' | 'materials' | 'assignments'>('students')
+  const [tab, setTab] = useState<'students' | 'materials' | 'assignments' | 'attendance'>('students')
   return <section className="panel"><h2>{cls.code} – {cls.name}</h2>
-    <div className="tabs">{([['students', 'Sinh viên'], ['materials', 'Tài liệu & video'], ['assignments', 'Bài tập & đạo văn']] as const).map(([k, l]) =>
+    <div className="tabs">{([['students', 'Sinh viên'], ['materials', 'Tài liệu & video'], ['assignments', 'Bài tập & đạo văn'], ...(canManage ? [['attendance', 'Điểm danh QR']] as const : [])] as const).map(([k, l]) =>
       <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
     {tab === 'students' && <Enrollment session={session} cls={cls} isAdmin={isAdmin} onChanged={onChanged} />}
     {tab === 'materials' && <Materials session={session} classId={cls.id} canManage={canManage} />}
     {tab === 'assignments' && <Assignments session={session} classId={cls.id} canManage={canManage} />}
+    {tab === 'attendance' && canManage && <LecturerAttendance session={session} classId={cls.id} />}
   </section>
 }
 

@@ -19,7 +19,7 @@ try {
   await page.getByRole('textbox', { name: 'Trường' }).fill('a')
   await page.getByRole('textbox', { name: 'Email' }).fill(email)
   await page.getByRole('textbox', { name: 'Mật khẩu' }).fill(password)
-  await page.getByRole('button', { name: 'Đăng nhập' }).click()
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await page.getByText('Dữ liệu trực tiếp từ PostgreSQL').waitFor()
   await page.getByRole('heading', { name: 'Mục tiêu: 8.000 lượt nộp trong 5 giây' }).waitFor()
   // Load runs now write to the isolated `loadtest` tenant; tenant a shows its own (normally empty) panel only.
@@ -77,7 +77,7 @@ try {
   await page.locator('[data-testid="isolation-result"].pass').waitFor()
   // Grading formula "Tính thử" with the shared sample must match QA-04 (A = 8,2).
   await page.getByRole('button', { name: 'Công thức điểm' }).click()
-  await page.getByRole('button', { name: 'Tính thử' }).click()
+  await page.getByRole('button', { name: 'Tính thử', exact: true }).click()
   const total = await page.getByTestId('preview-total').textContent()
   if (!total.includes('8,2')) throw new Error(`Tenant A preview mismatch: ${total}`)
   await shot('06-cong-thuc-diem')

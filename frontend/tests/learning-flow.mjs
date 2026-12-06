@@ -14,7 +14,7 @@ async function login(page, tenant, email, password) {
   await page.getByRole('textbox', { name: 'Trường' }).fill(tenant)
   await page.getByRole('textbox', { name: 'Email' }).fill(email)
   await page.getByRole('textbox', { name: 'Mật khẩu' }).fill(password)
-  await page.getByRole('button', { name: 'Đăng nhập' }).click()
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
 }
 try {
   const title = `Kiểm tra trình duyệt ${Date.now().toString(36)}`

@@ -18,7 +18,11 @@ public static class DemoSeeder
 
     private sealed record Q(string Prompt, string[] Options, string Correct);
     private sealed record TenantPlan(string Slug, string StudentPrefix, (string Code, string Title)[] Courses,
-        (string Number, string Name, string Email)[] Lecturers, decimal[] Weights, Q[] OpenExam, Q[] ClosedExam, int Seed);
+        (string Number, string Name, string Email)[] Lecturers, decimal[] Weights, Q[] OpenExam, Q[] ClosedExam, int Seed)
+    {
+        // Formula v1 per tenant as a safe expression (P2). Same weights as the QA-04 sample; B adds a final-exam floor.
+        public string Expression => Slug == "a" ? "0.2*CC + 0.3*GK + 0.5*CK" : "CK < 3 ? 0 : 0.1*CC + 0.3*GK + 0.6*CK";
+    }
 
     private static readonly TenantPlan[] Plans =
     [
@@ -176,8 +180,8 @@ public static class DemoSeeder
             foreach (var s in studentIds.Take(c == 0 ? 30 : 20))
                 await Exec(db, tx, "INSERT INTO public.enrollments (tenant_id,class_id,student_id) VALUES (@t,@c,@s)", ("t", t), ("c", classIds[c]), ("s", s));
         }
-        await Exec(db, tx, "INSERT INTO public.grading_formulas (\"TenantId\",\"Version\",\"AttendanceWeight\",\"MidtermWeight\",\"FinalWeight\",\"Published\") VALUES (@t,1,@a,@m,@f,true)",
-            ("t", t), ("a", plan.Weights[0]), ("m", plan.Weights[1]), ("f", plan.Weights[2]));
+        await Exec(db, tx, "INSERT INTO public.grading_formulas (\"TenantId\",\"Version\",\"AttendanceWeight\",\"MidtermWeight\",\"FinalWeight\",\"Expression\",\"Published\") VALUES (@t,1,@a,@m,@f,@x,true)",
+            ("t", t), ("a", plan.Weights[0]), ("m", plan.Weights[1]), ("f", plan.Weights[2]), ("x", plan.Expression));
 
         // Open exam (class 1): 10 multiple-choice questions, attempts for every enrolled student.
         var openExam = Guid.NewGuid();
@@ -233,7 +237,7 @@ public static class DemoSeeder
                     ("t", t), ("c", classIds[c]), ("s", s), ("a", attendance), ("m", midterm), ("f", (object?)final ?? DBNull.Value));
             }
         await SeedExtensions(db, tx, plan, t, classIds, studentIds, lecturerIds, now, random);
-        return $"semester=1 courses={courseIds.Count} lecturers={lecturerIds.Count} classes=2 students={studentIds.Count} openExamQuestions={plan.OpenExam.Length} closedExamSubmissions={closedScores.Count} formula=v1({string.Join('/', plan.Weights)})";
+        return $"semester=1 courses={courseIds.Count} lecturers={lecturerIds.Count} classes=2 students={studentIds.Count} openExamQuestions={plan.OpenExam.Length} closedExamSubmissions={closedScores.Count} formula=v1(\"{plan.Expression}\")";
     }
 
     // Feature tables added after 012 (materials, assignments, attendance, risk rules).

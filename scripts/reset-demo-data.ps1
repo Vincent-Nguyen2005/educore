@@ -25,6 +25,11 @@ foreach ($pair in @(@('DEMO_LECTURER_PASSWORD', 'Gv-'), @('DEMO_STUDENT_PASSWORD
         Add-Content -LiteralPath $envPath -Value "$($pair[0])=$($values[$pair[0]])"
     }
 }
+if (-not $values.ContainsKey('ATTENDANCE_PLUGIN_KEY')) {
+    # Master key of the QR attendance plugin (per-tenant HMAC keys are derived from it); >= 32 chars.
+    $values.ATTENDANCE_PLUGIN_KEY = (New-DemoPassword 'Ak-') + (New-DemoPassword '') + (New-DemoPassword '')
+    Add-Content -LiteralPath $envPath -Value "ATTENDANCE_PLUGIN_KEY=$($values.ATTENDANCE_PLUGIN_KEY)"
+}
 & (Join-Path $PSScriptRoot 'apply-dotnet-migrations.ps1')
 if (-not $SkipLoadTenants) {
     foreach ($slug in @('loadtest', 'loadtest2')) {
