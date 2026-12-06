@@ -1,4 +1,4 @@
-param([int]$TenantBCount = 2000, [int]$Seconds = 10)
+param([int]$TenantBCount = 2000, [int]$Seconds = 10, [long]$CpuAffinityMask = 0)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 Push-Location $root
@@ -10,18 +10,18 @@ try {
     "workload=A:100/$Seconds`s, B:$TenantBCount/$Seconds`s; same UTC start barrier" | Set-Content $profilePath
     $startAt = [DateTimeOffset]::UtcNow.AddSeconds(25).ToString('O')
     $jobs = @(
-        (Start-Job -ArgumentList $root,$startAt,$Seconds -ScriptBlock {
-            param($workspace,$barrier,$duration)
+        (Start-Job -ArgumentList $root,$startAt,$Seconds,$CpuAffinityMask -ScriptBlock {
+            param($workspace,$barrier,$duration,$mask)
             Set-Location $workspace
             $env:EDUCORE_LOAD_START_AT_UTC = $barrier
-            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count 100 -Seconds $duration -Tenant loadtest -NoBuild; if ($LASTEXITCODE -ne 0) { throw 'Tenant A load failed' } }
+            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count 100 -Seconds $duration -Tenant loadtest -NoBuild -CpuAffinityMask $mask; if ($LASTEXITCODE -ne 0) { throw 'Tenant A load failed' } }
             finally { Remove-Item Env:\EDUCORE_LOAD_START_AT_UTC -ErrorAction SilentlyContinue }
         }),
-        (Start-Job -ArgumentList $root,$startAt,$TenantBCount,$Seconds -ScriptBlock {
-            param($workspace,$barrier,$count,$duration)
+        (Start-Job -ArgumentList $root,$startAt,$TenantBCount,$Seconds,$CpuAffinityMask -ScriptBlock {
+            param($workspace,$barrier,$count,$duration,$mask)
             Set-Location $workspace
             $env:EDUCORE_LOAD_START_AT_UTC = $barrier
-            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count $count -Seconds $duration -Tenant loadtest2 -NoBuild; if ($LASTEXITCODE -ne 0) { throw 'Tenant B load failed' } }
+            try { & powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-load-dotnet.ps1 -Count $count -Seconds $duration -Tenant loadtest2 -NoBuild -CpuAffinityMask $mask; if ($LASTEXITCODE -ne 0) { throw 'Tenant B load failed' } }
             finally { Remove-Item Env:\EDUCORE_LOAD_START_AT_UTC -ErrorAction SilentlyContinue }
         })
     )

@@ -1,5 +1,5 @@
-param([int]$Count = 100, [int]$Seconds = 10, [ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string]$Tenant = 'loadtest', [switch]$NoBuild,
-    [string]$BaseUrl = 'http://127.0.0.1:8082', [switch]$NoMetrics)
+﻿param([int]$Count = 100, [int]$Seconds = 10, [ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string]$Tenant = 'loadtest', [switch]$NoBuild,
+    [string]$BaseUrl = 'http://127.0.0.1:8082', [switch]$NoMetrics, [long]$CpuAffinityMask = 0)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $envPath = Join-Path $root '.env.dotnet'
@@ -28,6 +28,12 @@ if (-not $NoMetrics) {
     }
 }
 try {
+    if ($CpuAffinityMask -gt 0) {
+        # Limit the load generator (child processes inherit affinity on Windows) so it competes less with the stack.
+        $self = [System.Diagnostics.Process]::GetCurrentProcess()
+        $self.ProcessorAffinity = [IntPtr]$CpuAffinityMask
+        $self.PriorityClass = 'BelowNormal'
+    }
     $runArgs = @('run', '-c', 'Release')
     if ($NoBuild) { $runArgs += '--no-build' }
     $runArgs += @('--project', (Join-Path $PSScriptRoot 'EduCore.LoadTests\EduCore.LoadTests.csproj'), '--', $Count, $Seconds, $Tenant)

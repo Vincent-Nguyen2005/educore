@@ -8,6 +8,8 @@ using EduCore.Domain;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 
+if (args.Length > 0 && args[0] == "idle-connections") { Environment.Exit(await BackgroundLoad.IdleConnectionsAsync(args[1..])); }
+if (args.Length > 0 && args[0] == "background") { Environment.Exit(await BackgroundLoad.RunAsync(args[1..])); }
 if (args.Length > 0 && args[0] == "reliability") { Environment.Exit(await ReliabilityTest.RunAsync(args[1..])); }
 if ((args.Length != 2 && args.Length != 3) || !int.TryParse(args[0], out var count) || !int.TryParse(args[1], out var seconds)
     || count < 1 || count > 8000 || seconds < 1 || seconds > 120)
