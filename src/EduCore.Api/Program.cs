@@ -68,8 +68,13 @@ builder.Services.AddSingleton<SubmissionMetrics>();
 builder.Services.AddSingleton<AutosaveStore>();
 if (builder.Configuration.GetValue<bool>("Autosave:Flusher") && builder.Configuration.GetValue("Autosave:WriteBehind", true))
     builder.Services.AddHostedService<AutosaveFlusher>();
+builder.Services.AddSingleton<PeakGate>();
 builder.Services.AddSingleton<ExamWindowMonitor>();
-if (!builder.Configuration.GetValue<bool>("WorkerOnly")) builder.Services.AddHostedService(sp => sp.GetRequiredService<ExamWindowMonitor>());
+// The worker also runs the monitor when peak deferral is on, so it knows when an exam-close window is active.
+if (!builder.Configuration.GetValue<bool>("WorkerOnly") || builder.Configuration.GetValue<bool>("Peak:Enabled"))
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ExamWindowMonitor>());
+builder.Services.AddSingleton<SubmitBatcher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SubmitBatcher>());
 builder.Services.AddHostedService<SubmissionMetricsReporter>();
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<PlagiarismQueue>();

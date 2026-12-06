@@ -32,6 +32,12 @@ services:
       SubmissionAdmission__Tenants__b__PermitLimit: ${SUBMIT_PERMITS_B:-16}
       SubmissionAdmission__Tenants__loadtest2__PermitLimit: ${SUBMIT_PERMITS_B:-16}
       SubmissionAdmission__GlobalPermitLimit: ${SUBMIT_GLOBAL_PERMITS:-56}
+      # ADR-009 experiments: group commit of concurrent submissions and peak deferral of background DB work.
+      Submit__GroupCommit__Enabled: ${GROUP_COMMIT:-true}
+      Submit__GroupCommit__WindowMs: ${GROUP_COMMIT_WINDOW_MS:-5}
+      Submit__GroupCommit__MaxBatch: ${GROUP_COMMIT_MAX_BATCH:-64}
+      Submit__GroupCommit__Executors: ${GROUP_COMMIT_EXECUTORS:-8}
+      Peak__Enabled: ${PEAK_DEFER:-true}
       ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=${API_DB_POOL:-60};Minimum Pool Size=${API_DB_POOL_MIN:-20}
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
       Redis__Endpoint: net-redis:6379
@@ -97,6 +103,7 @@ services:
     environment:
       WorkerOnly: "true"
       Autosave__Flusher: "true"
+      Peak__Enabled: ${PEAK_DEFER:-true}
       Plagiarism__Uri: http://plagiarism-mock:8080/check
       Plagiarism__TimeoutSeconds: "6"
       Plagiarism__MaxAttempts: "4"
@@ -119,6 +126,7 @@ services:
   net-publisher:
     image: educore-net-api:local
     environment:
+      Peak__Enabled: ${PEAK_DEFER:-true}
       ConnectionStrings__EduCore: Host=net-db;Database=educore_net;Username=educore_app;Password=${APP_DB_PASSWORD:?set APP_DB_PASSWORD};Maximum Pool Size=20
       RabbitMq__Uri: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@net-rabbit:5672
       Plugin__Notification__Uri: http://net-notification-plugin:8080/v1/submissions

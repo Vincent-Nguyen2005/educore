@@ -36,7 +36,7 @@ internal static class SubmissionQueue
 }
 
 public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog catalog, IConfiguration config,
-    ILogger<OutboxPublisher> logger) : BackgroundService
+    PeakGate peak, ILogger<OutboxPublisher> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -52,6 +52,8 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
                 var publishedSinceReport = 0;
                 while (!stoppingToken.IsCancellationRequested)
                 {
+                    // Exam-close window: leave PostgreSQL to the submit path; rows stay durable in the outbox.
+                    if (peak.ShouldDefer) { await Task.Delay(250, stoppingToken); continue; }
                     var published = 0;
                     foreach (var slug in catalog.Slugs)
                     {
@@ -115,7 +117,7 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
 }
 
 public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog catalog, IConfiguration config,
-    IHostEnvironment environment, ILogger<SubmissionWorker> logger) : BackgroundService
+    IHostEnvironment environment, PeakGate peak, ILogger<SubmissionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -132,12 +134,29 @@ public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog 
                 {
                     try
                     {
+                        // Exam-close window: the message stays unacked (not lost) until the window ends.
+                        await peak.WaitAsync(stoppingToken);
                         var message = JsonSerializer.Deserialize<SubmissionEvent>(delivery.Body.Span);
-                        var definition = message is null ? null : catalog.Find(message.TenantId);
-                        if (definition is null || message!.ReceiptId == Guid.Empty)
+                        if (message is null || message.ReceiptId == Guid.Empty)
                         {
                             await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false);
                             return;
+                        }
+                        var definition = catalog.Find(message.TenantId);
+                        if (definition is null)
+                        {
+                            // A worker that just started may not have loaded tenants provisioned at runtime yet. Refresh
+                            // once; if the tenant is still unknown, requeue so x-delivery-limit decides on dead-lettering
+                            // instead of rejecting a valid receipt straight to the DLQ.
+                            await catalog.RefreshAsync(stoppingToken);
+                            definition = catalog.Find(message.TenantId);
+                            if (definition is null)
+                            {
+                                logger.LogWarning("Submission for unknown tenant {Tenant}; requeued", message.TenantId);
+                                await Task.Delay(1000, stoppingToken);
+                                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true);
+                                return;
+                            }
                         }
                         using var scope = scopes.CreateScope();
                         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(definition);

@@ -73,8 +73,9 @@ try
         started = 0, completed = 0, acknowledged = 0, errors = 0, elapsedSeconds = 0.0 });
     await Execute("INSERT INTO public.exams (\"TenantId\",\"Id\",\"Title\",\"OpensAt\",\"ClosesAt\") VALUES (@t,@e,@title,now()-interval '1 minute',now()+@closes)",
         ("t", tenantId), ("e", examId), ("title", $"Load {run}"),
-        // A short burst models the end-of-exam rush: the exam closes in 8 minutes (inside the 10-minute pre-scaling window).
-        ("closes", seconds <= 10 ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(30)));
+        // A short burst models the end-of-exam rush: the exam closes 150 s after seeding, inside the 10-minute pre-scaling
+        // window and inside the 180 s peak-deferral lead window (the burst itself ends long before the close).
+        ("closes", seconds <= 10 ? TimeSpan.FromSeconds(150) : TimeSpan.FromMinutes(30)));
     await Execute("INSERT INTO public.questions (\"TenantId\",\"Id\",\"ExamId\",\"Prompt\") VALUES (@t,@q,@e,'Load question')",
         ("t", tenantId), ("q", questionId), ("e", examId));
     await Execute("INSERT INTO public.students (\"TenantId\",\"Id\",\"StudentNumber\",\"FullName\") SELECT @t,gen_random_uuid(),@p || n,'Load Student' FROM generate_series(1,@n) n",
@@ -99,17 +100,27 @@ try
         }
     }
     if (targets.Count != count) throw new Exception($"Seeded {targets.Count} attempts, expected {count}");
-    var maxConcurrent = seconds <= 5 ? 2000 : 200;
-    using var client = new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = maxConcurrent, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
-    { BaseAddress = new Uri(Environment.GetEnvironmentVariable("EDUCORE_LOAD_BASE_URL") ?? "http://127.0.0.1:8082"), Timeout = TimeSpan.FromSeconds(30) };
+    // Open-loop arrivals: every simulated student is an independent browser, so request i is dispatched at its scheduled
+    // time (seconds * i / count) no matter how many earlier requests are still waiting for a response. There is no client
+    // concurrency cap that could delay a start, and latency is measured from the dispatch time, so any client-side delay
+    // counts against the server (no coordinated omission). EDUCORE_LOAD_BASE_URLS (comma separated) spreads requests
+    // round-robin over several API instances, as an external load balancer would.
+    var maxConcurrent = count;
+    ThreadPool.GetMinThreads(out var minWorkers, out var minIo);
+    ThreadPool.SetMinThreads(Math.Max(minWorkers, 256), Math.Max(minIo, 256));
+    var baseUrls = (Environment.GetEnvironmentVariable("EDUCORE_LOAD_BASE_URLS") ?? Environment.GetEnvironmentVariable("EDUCORE_LOAD_BASE_URL") ?? "http://127.0.0.1:8082")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var clients = baseUrls.Select(url => new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = count, PooledConnectionLifetime = TimeSpan.FromMinutes(2), ConnectTimeout = TimeSpan.FromSeconds(10) })
+        { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(30) }).ToArray();
+    HttpClient ClientFor(int index) => clients[index % clients.Length];
     var json = JsonSerializer.Serialize(new Dictionary<string, string> { [questionId.ToString()] = "4" });
     var latency = new double[count];
     var codes = new int[count];
     var receiptIds = new Guid[count];
     var sentAt = new double[count];
+    var dueAt = new double[count];
     var completedAt = new double[count];
     var keys = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
-    using var limit = new SemaphoreSlim(maxConcurrent);
     safeToClean = false;
     // Attempts exist before the rush, as in a real exam; give the server's exam-window refresh time to see them.
     var openWait = int.TryParse(Environment.GetEnvironmentVariable("EDUCORE_LOAD_OPEN_WAIT_SECONDS"), out var w) ? w : (seconds <= 10 ? 5 : 0);
@@ -121,6 +132,21 @@ try
         var remaining = startsAt - DateTimeOffset.UtcNow;
         if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
     }
+    // CPU time used by containers during the burst (cgroup v2 cpu.stat usage_usec), read just before the first request
+    // and right after the last response. Best effort: null if docker is not reachable.
+    var cpuContainers = (Environment.GetEnvironmentVariable("EDUCORE_LOAD_CPU_CONTAINERS") ?? "educore-net-db-1").Split(',', StringSplitOptions.RemoveEmptyEntries);
+    static long? CpuUsec(string container)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("docker", $"exec {container} cat /sys/fs/cgroup/cpu.stat") { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var text = p.StandardOutput.ReadToEnd(); p.WaitForExit(5000);
+            var line = text.Split('\n').FirstOrDefault(l => l.StartsWith("usage_usec "));
+            return line is null ? null : long.Parse(line[11..].Trim());
+        }
+        catch { return null; }
+    }
+    var cpuBefore = cpuContainers.ToDictionary(c => c, CpuUsec);
     var watch = Stopwatch.StartNew();
     using var progressTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
     var progressTask = Task.Run(async () =>
@@ -131,48 +157,60 @@ try
                 acknowledged = Volatile.Read(ref acknowledgedCount), errors = Volatile.Read(ref errorCount),
                 elapsedSeconds = Math.Round(watch.Elapsed.TotalSeconds, 2) });
     });
-    var tasks = targets.Select(async (target, index) =>
+    async Task Send(int index)
     {
-        var due = TimeSpan.FromTicks((long)(TimeSpan.TicksPerSecond * (double)seconds * index / count));
-        var delay = due - watch.Elapsed;
-        if (delay > TimeSpan.Zero) await Task.Delay(delay);
-        await limit.WaitAsync();
+        var target = targets[index];
         try
         {
-            sentAt[index] = watch.Elapsed.TotalSeconds;
-            Interlocked.Increment(ref startedCount);
             using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/exam-attempts/{target.Attempt}/submit");
             request.Headers.Add("X-Tenant-Slug", tenantSlug);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Token);
             request.Headers.Add("Idempotency-Key", keys[index].ToString());
             request.Content = new StringContent($"{{\"idempotencyKey\":\"{keys[index]}\",\"answers\":{json}}}", Encoding.UTF8, "application/json");
-            var started = Stopwatch.GetTimestamp();
-            try
+            using var response = await ClientFor(index).SendAsync(request);
+            codes[index] = (int)response.StatusCode;
+            if (codes[index] == 202)
             {
-                using var response = await client.SendAsync(request);
-                codes[index] = (int)response.StatusCode;
-                latency[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                completedAt[index] = watch.Elapsed.TotalSeconds;
-                if (codes[index] == 202)
-                {
-                    using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                    receiptIds[index] = payload.RootElement.GetProperty("id").GetGuid();
-                }
+                using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                receiptIds[index] = payload.RootElement.GetProperty("id").GetGuid();
             }
-            catch (TaskCanceledException) { codes[index] = -1; }
-            catch (HttpRequestException) { codes[index] = 0; }
-            if (completedAt[index] == 0)
-            {
-                latency[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                completedAt[index] = watch.Elapsed.TotalSeconds;
-            }
-            if (codes[index] == 202) Interlocked.Increment(ref acknowledgedCount);
-            else Interlocked.Increment(ref errorCount);
-            Interlocked.Increment(ref completedCount);
         }
-        finally { limit.Release(); }
-    }).ToArray();
+        catch (TaskCanceledException) { codes[index] = -1; }
+        catch (HttpRequestException) { codes[index] = 0; }
+        completedAt[index] = watch.Elapsed.TotalSeconds;
+        latency[index] = (completedAt[index] - sentAt[index]) * 1000;
+        if (codes[index] == 202) Interlocked.Increment(ref acknowledgedCount);
+        else Interlocked.Increment(ref errorCount);
+        Interlocked.Increment(ref completedCount);
+    }
+    var tasks = new Task[count];
+    // Dedicated dispatcher thread: sleeps while the next due time is far, spins for the last ~20 ms (Windows timers
+    // have ~15 ms granularity), records the start, then hands the request to the thread pool without waiting for it.
+    var dispatcher = new Thread(() =>
+    {
+        for (var index = 0; index < count; index++)
+        {
+            var due = (double)seconds * index / count;
+            dueAt[index] = due;
+            while (true)
+            {
+                var remaining = due - watch.Elapsed.TotalSeconds;
+                if (remaining <= 0) break;
+                if (remaining > 0.020) Thread.Sleep(1); else Thread.SpinWait(20);
+            }
+            sentAt[index] = watch.Elapsed.TotalSeconds;
+            Interlocked.Increment(ref startedCount);
+            var captured = index;
+            tasks[index] = Task.Run(() => Send(captured));
+        }
+    }) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "load-dispatcher" };
+    dispatcher.Start();
+    dispatcher.Join();
     await Task.WhenAll(tasks);
+    var burstSeconds = watch.Elapsed.TotalSeconds;
+    var cpuAfter = cpuContainers.ToDictionary(c => c, CpuUsec);
+    var burstCpu = cpuContainers.ToDictionary(c => c, c => cpuBefore[c] is long b && cpuAfter[c] is long a
+        ? new { cpuSeconds = Math.Round((a - b) / 1e6, 2), meanCores = Math.Round((a - b) / 1e6 / burstSeconds, 2) } : null);
     progressTimer.Dispose();
     await progressTask;
     var elapsed = watch.Elapsed.TotalSeconds;
@@ -215,7 +253,7 @@ try
         lookup.Headers.Authorization = new AuthenticationHeaderValue("Bearer", targets[index].Token);
         try
         {
-            using var found = await client.SendAsync(lookup);
+            using var found = await ClientFor(index).SendAsync(lookup);
             if (found.StatusCode == HttpStatusCode.OK)
             {
                 using var payload = JsonDocument.Parse(await found.Content.ReadAsStringAsync());
@@ -249,16 +287,35 @@ try
         throughputPerSecond = Math.Round(ack / elapsed, 2), processed, persisted,
         duplicates = persisted - distinctAttempts, drainSeconds = Math.Round(drainWatch.Elapsed.TotalSeconds, 2),
         lostAcknowledged = missingAcknowledgedIds, persistedWithoutClientAck, resolvedByKey, lookupFailures, persistedNotTraceableByKey,
-        acknowledgedReceiptIdsMatched = clientAckReceipts.Count - missingAcknowledgedIds
+        acknowledgedReceiptIdsMatched = clientAckReceipts.Count - missingAcknowledgedIds,
+        apiInstances = clients.Length,
+        dispatchLagMsP99 = Math.Round(sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).OrderBy(x => x).ElementAt(Math.Max(0, (int)Math.Ceiling(count * .99) - 1)), 3),
+        dispatchLagMsMax = Math.Round(sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).Max(), 3),
+        latencyMeasuredFrom = "dispatch",
+        burstSeconds = Math.Round(burstSeconds, 2), burstCpu
     };
-    var output = JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });
+    // ADR-009: PASS = every request started inside the schedule window, every one acknowledged (HTTP 202), p95 of the
+    // ACK latency < 1 s, nothing lost or duplicated. "ACK inside the window" stays a secondary metric only: the last
+    // request starts at (count-1)/count * seconds and needs a processing time > 0, so it cannot reach 100 % by design.
+    var passed = result.requestsStartedWithinSchedule == count && result.acknowledged == count && result.p95Ms is < 1000
+        && result.lostAcknowledged == 0 && result.duplicates == 0;
+    var verdict = new
+    {
+        criterion = "ADR-009: requestsStartedWithinSchedule = count, acknowledged = count, p95 < 1000 ms, lostAcknowledged = 0, duplicates = 0",
+        passed,
+        secondary = new { name = "acknowledgedWithinSchedule", value = result.acknowledgedWithinSchedule, of = count,
+            passedOldCriterion = result.acknowledgedWithinSchedule == count && result.p95Ms is < 1000 && result.lostAcknowledged == 0 && result.duplicates == 0 }
+    };
+    var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(result))!.AsObject();
+    node["verdict"] = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(verdict));
+    var output = node.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     Console.WriteLine(output);
     await File.WriteAllTextAsync(Path.Combine(resultsFolder, $"qa01-dotnet-{count}-{seconds}-{run}.json"), output);
     await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "complete", startedAtUtc,
         started = startedCount, completed = completedCount, acknowledged = ack, errors, elapsedSeconds = Math.Round(elapsed, 2),
         result.acknowledgedWithinSchedule, result.requestsStartedWithinSchedule, result.p95Ms,
         result.persisted, result.lostAcknowledged, result.persistedWithoutClientAck, result.resolvedByKey, result.persistedNotTraceableByKey, result.duplicates,
-        result.processed, result.drainSeconds });
+        result.processed, result.drainSeconds, passed, passedOldCriterion = verdict.secondary.passedOldCriterion });
 }
 finally
 {

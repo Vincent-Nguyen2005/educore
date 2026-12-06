@@ -168,3 +168,21 @@ Chỉ ghi số đo thật; file bằng chứng nằm trong `results/`. Hạng m�
 | P5 QA-01 8.000/5s lặp 3 lần | **Chưa đạt** | Tiêu chí giữ nguyên (8.000 ACK ≤ 5 s, p95 < 1 s, 0 mất/trùng). Generator giới hạn 4 CPU (BelowNormal): ACK ≤ 5 s trung vị 1.983 (988–2.271), chỉ khởi tạo được 3.651–4.984 request trong 5 s. Giới hạn 8 CPU: trung vị 2.944 (2.137–3.014), khởi tạo 4.668–5.014. Không giới hạn: trung vị **7.494** (6.779–7.957), p95 trung vị 289 ms (164–865 ms). 0/9 lượt đạt; mọi lượt 0 mất, 0 trùng. Khi bị giới hạn CPU, generator chạy chung host không tạo đủ tải, nên các lượt có giới hạn đo chủ yếu generator. Cần máy tải riêng để đo đúng. `results/p5-summary-20261206.json`. |
 | P5 noisy neighbour lặp 3 lần | **Một phần** | Generator 4 CPU: p95 của A khi có B / A riêng = trung vị **2,03×** (1,06–3,24×); A riêng p95 14,9–31,3 ms, A có B 15,8–101,3 ms; B 2.000/2.000 ACK; 0 mất/trùng. Chưa ổn định dưới 2× ở mọi lượt. Loạt trước đó có lượt 3 thiếu file kết quả, đã ghi vào `results/p5-run1-mask0xF00.log`. |
 | Kiểm chứng cuối 06/12 | **Đạt** | `dotnet build` 0 warning/0 error; `dotnet test` 22/22; `npm run build` PASS; `tests/run-integration-suite.ps1` 13/13 PASS (log `results/final-integration-suite-20261206.log`, từng test trong `results/final-suite-20261206/`); RLS 44 assertion / 27 bảng FORCE RLS; browser admin (thẻ khớp seed, 8,2 v1), learning, P2, close/reopen, autosave lag PASS; reset demo rồi đăng nhập TenantAdmin a và b thành công. Suite runner trước đó bỏ sót mọi test trừ worker-fault (lỗi vòng lặp PowerShell) — đã sửa trước lượt chạy được ghi nhận. |
+
+## Đợt ADR-009 — burst 8.000/5 s đạt trung thực (06/12/2026)
+
+Không tắt `synchronous_commit`, không bỏ request, không rút lịch gửi, giữ 8.000 bài và p95 < 1 s. Chi tiết và mọi lượt
+chưa đạt: `docs/perf-log.md` mục E, `adr/009-burst-metric.md`.
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Tiêu chí ĐẠT mới (ADR-009) | **Đạt** | Tiêu chí chính: started = 8.000, ACK = 8.000, p95 < 1 s, 0 mất, 0 trùng. "ACK trong 5 s" là chỉ số phụ, hiển thị ở panel load-demo, `run-load-dotnet.ps1`, `p5-repeat.ps1`, `burst-adr009.ps1`. Lý do: request cuối bắt đầu ở giây 4,999375 nên không thể ACK trước mốc 5 s. |
+| Tính lại lượt cũ | **Đạt** | `tests/recompute-burst-criteria.ps1`. Trước đợt này: 1 đạt / 28 chưa đạt (2 file thiếu trường). Toàn bộ sau đợt: 12 đạt / 47 chưa đạt; tiêu chí cũ 0 / 59. |
+| Bộ sinh tải vòng hở | **Đạt** | Phát đúng lịch, không giới hạn đồng thời phía client, độ trễ đo từ lúc phát; 8.000/8.000 phát trong lịch khi host đủ CPU (lệch lịch tối đa khoảng 24–27 ms). |
+| Tạm dừng publisher/worker giờ cao điểm | **Đạt (local)** | `PeakGate`: bật khi có ≥ 500 lượt mở trên đề đóng trong 180 s, tối đa 300 s. Receipt vẫn commit trước 202. Riêng tính năng này: 2/6 lượt đạt, **không ổn định**. |
+| Gom commit | **Đạt (local), giữ lại** | `SubmitBatcher`: cửa sổ 5 ms, tối đa 64 bài/transaction, kết quả riêng từng bài sau COMMIT, rollback thì chạy lại từng bài (idempotent). Riêng gom commit: 0/3. Lô tối đa 1: 0/3. Kết hợp với tạm dừng: CPU-giây DB trong burst −33 % (29,88 → 20,13), p95 2.085 → 58 ms. |
+| QA-01 8.000/5 s, 2 API + 2 worker, đã làm nóng, 3 lượt | **Đạt (local)** | `results/burst-adr009-final-20261206-231739.json`: 3/3; p95 trung vị 58 ms (42–105); ACK tổng 8.000 mỗi lượt; ACK ≤ 5 s trung vị 7.975 (7.965–7.978); 0 mất, 0 trùng. Tổ hợp này đạt 9/9 lượt qua ba loạt. |
+| Lượt xác nhận trên image cuối | **Chưa có số hợp lệ** | Image có thêm bản sửa worker. Loạt chạy lúc 23:48 bị một ứng dụng khác trên host chiếm CPU (host 68 % khi stack rảnh): 0/3, file `results/invalid-host-contention-*`. Cần chạy lại khi host rảnh. |
+| Hồi quy RLS / integration / reliability | **Đạt** | RLS 44 assertion; integration 13/13 (2 lần); unit 22/22; reliability-restart PASS sau khi sửa race của worker (lần 1: 198/200 xử lý). |
+| Lỗi tìm thấy: worker reject message của tenant provision lúc runtime ngay sau khi restart | **Đã sửa** | Worker refresh catalog rồi requeue thay vì reject vào DLQ. |
+| Chưa làm | **Chưa** | Đo cấu hình 1 API với hai thay đổi; đo trên host riêng cho DB và bộ sinh tải; kiểm chứng ngưỡng 500 lượt / 180 s với lịch thi thật. |

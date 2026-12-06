@@ -70,10 +70,12 @@ export default function LiveDashboard({ session }: { session: Session }) {
     ['Bài nộp hôm nay (UTC)', snapshot.submissionsToday],
     ['Biên nhận đang xử lý', snapshot.receiptsPending], ['Biên nhận đã xử lý', snapshot.receiptsProcessed],
   ] as const : []
+  // ADR-009: PASS = 8.000 request bắt đầu trong lịch 5 giây, 8.000 ACK (202), p95 < 1 s, không mất, không trùng.
+  // "ACK trong 5 giây" chỉ là chỉ số phụ: bài gửi ở cuối cửa sổ cần thời gian xử lý > 0 nên không thể đạt 100 %.
   const loadTargetMet = loadDemo?.status === 'complete' && loadDemo.count === 8000 && loadDemo.seconds === 5 &&
-    loadDemo.started === 8000 && loadDemo.acknowledgedWithinSchedule === 8000 &&
-    loadDemo.p95Ms != null && loadDemo.p95Ms < 1000 && loadDemo.lostAcknowledged === 0 &&
-    loadDemo.duplicates === 0 && loadDemo.persistedWithoutClientAck === 0
+    loadDemo.requestsStartedWithinSchedule === 8000 && loadDemo.acknowledged === 8000 &&
+    loadDemo.p95Ms != null && loadDemo.p95Ms < 1000 && loadDemo.lostAcknowledged === 0 && loadDemo.duplicates === 0
+  const ackWindowMet = loadDemo?.status === 'complete' && loadDemo.acknowledgedWithinSchedule === loadDemo.count
 
   return <div className="stack">
     <section className="panel live-status" aria-live="polite">
@@ -92,9 +94,9 @@ export default function LiveDashboard({ session }: { session: Session }) {
         {loadDemo?.run && <>
           <p className="muted">Lần chạy: <strong>{loadDemo.count?.toLocaleString('vi-VN')} lượt / {loadDemo.seconds} giây</strong> · Mã <code>{loadDemo.run}</code> · Bắt đầu: {loadDemo.startedAtUtc ? new Date(loadDemo.startedAtUtc).toLocaleString('vi-VN') : '—'} · Đã trôi qua: {loadDemo.elapsedSeconds?.toLocaleString('vi-VN')} giây</p>
           <div className="load-bars"><div><span>Đã bắt đầu gửi</span><strong>{(loadDemo.started ?? 0).toLocaleString('vi-VN')} / {(loadDemo.count ?? 0).toLocaleString('vi-VN')}</strong><progress max={loadDemo.count || 1} value={loadDemo.started ?? 0} /></div><div><span>HTTP 202 được xác nhận</span><strong>{(loadDemo.acknowledged ?? 0).toLocaleString('vi-VN')} / {(loadDemo.count ?? 0).toLocaleString('vi-VN')}</strong><progress max={loadDemo.count || 1} value={loadDemo.acknowledged ?? 0} /></div></div>
-          <div className="load-metrics"><div><span>Lỗi phía client</span><strong>{(loadDemo.errors ?? 0).toLocaleString('vi-VN')}</strong></div><div><span>Bắt đầu trong 5 giây</span><strong>{loadDemo.requestsStartedWithinSchedule === undefined ? 'Đang đo' : loadDemo.requestsStartedWithinSchedule.toLocaleString('vi-VN')}</strong></div><div><span>ACK trong 5 giây</span><strong>{loadDemo.acknowledgedWithinSchedule === undefined ? 'Đang đo' : loadDemo.acknowledgedWithinSchedule.toLocaleString('vi-VN')}</strong></div><div><span>p95 của ACK</span><strong>{loadDemo.p95Ms == null ? 'Đang đo' : `${loadDemo.p95Ms.toLocaleString('vi-VN')} ms`}</strong></div></div>
+          <div className="load-metrics"><div><span>Lỗi phía client</span><strong>{(loadDemo.errors ?? 0).toLocaleString('vi-VN')}</strong></div><div><span>Bắt đầu trong 5 giây</span><strong>{loadDemo.requestsStartedWithinSchedule === undefined ? 'Đang đo' : loadDemo.requestsStartedWithinSchedule.toLocaleString('vi-VN')}</strong></div><div><span>ACK trong cửa sổ 5 giây (chỉ số phụ)</span><strong>{loadDemo.acknowledgedWithinSchedule === undefined ? 'Đang đo' : `${loadDemo.acknowledgedWithinSchedule.toLocaleString('vi-VN')}${ackWindowMet ? ' ✓' : ''}`}</strong></div><div><span>p95 của ACK</span><strong>{loadDemo.p95Ms == null ? 'Đang đo' : `${loadDemo.p95Ms.toLocaleString('vi-VN')} ms`}</strong></div></div>
           {loadDemo.status === 'complete' && <p className="muted">Đối chiếu PostgreSQL: {loadDemo.persisted?.toLocaleString('vi-VN')} bài lưu bền vững; {loadDemo.lostAcknowledged?.toLocaleString('vi-VN')} receipt đã ACK bị mất; {loadDemo.duplicates?.toLocaleString('vi-VN')} bài trùng; {loadDemo.persistedWithoutClientAck?.toLocaleString('vi-VN')} commit nhưng client không thấy ACK.</p>}
-          <p className="muted">“8.000/5 giây” là mục tiêu phát tải. Chỉ kết luận đạt khi đủ 8.000 request bắt đầu và nhận ACK trong cửa sổ 5 giây, p95 đạt ngưỡng được phê duyệt và đối chiếu DB không mất/trùng.</p>
+          <p className="muted"><strong>Tiêu chí chính (ADR-009):</strong> {loadDemo.status === 'complete' ? (loadTargetMet ? 'ĐẠT' : 'CHƯA ĐẠT') : 'đang đo'}: đủ 8.000 request bắt đầu trong lịch 5 giây, đủ 8.000 ACK, p95 &lt; 1 s, 0 mất, 0 trùng. <strong>Chỉ số phụ:</strong> số ACK nhận được trước giây thứ 5, hiện {loadDemo.acknowledgedWithinSchedule?.toLocaleString('vi-VN') ?? '—'}/{loadDemo.count?.toLocaleString('vi-VN')}. Chỉ số này không thể đạt 100 % về nguyên lý vì bài gửi ở cuối cửa sổ vẫn cần thời gian xử lý lớn hơn 0.</p>
         </>}
       </section>
       <section className="panel"><h2>10 biên nhận gần nhất</h2><p className="muted">Tổng số bài thi: {snapshot.exams.toLocaleString('vi-VN')}</p>

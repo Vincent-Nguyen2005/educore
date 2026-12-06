@@ -1,0 +1,56 @@
+{
+  "run": "edccf700e591",
+  "tenant": "loadtest",
+  "count": 2000,
+  "seconds": 10,
+  "maxConcurrent": 2000,
+  "elapsedSeconds": 10.12,
+  "acknowledged": 2000,
+  "errors": 0,
+  "generated": 2000,
+  "timeouts": 0,
+  "droppedFromArrivalWindow": 0,
+  "lastAcknowledgedAtSeconds": 10,
+  "statusCodes": {
+    "202": 2000
+  },
+  "requestsStartedWithinSchedule": 2000,
+  "acknowledgedWithinSchedule": 1999,
+  "requestsStartedWithin60Seconds": 2000,
+  "acknowledgedWithin60Seconds": 2000,
+  "p50Ms": 6.24,
+  "p95Ms": 60.8,
+  "p99Ms": 460.97,
+  "throughputPerSecond": 197.64,
+  "processed": 2000,
+  "persisted": 2000,
+  "duplicates": 0,
+  "drainSeconds": 9.19,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0,
+  "resolvedByKey": 0,
+  "lookupFailures": 0,
+  "persistedNotTraceableByKey": 0,
+  "acknowledgedReceiptIdsMatched": 2000,
+  "apiInstances": 1,
+  "dispatchLagMsP99": 0.007,
+  "dispatchLagMsMax": 1.081,
+  "latencyMeasuredFrom": "dispatch",
+  "burstSeconds": 10,
+  "burstCpu": {
+    "educore-net-db-1": {
+      "cpuSeconds": 6.79,
+      "meanCores": 0.68
+    }
+  },
+  "verdict": {
+    "criterion": "ADR-009: requestsStartedWithinSchedule = count, acknowledged = count, p95 \u003C 1000 ms, lostAcknowledged = 0, duplicates = 0",
+    "passed": true,
+    "secondary": {
+      "name": "acknowledgedWithinSchedule",
+      "value": 1999,
+      "of": 2000,
+      "passedOldCriterion": false
+    }
+  }
+}

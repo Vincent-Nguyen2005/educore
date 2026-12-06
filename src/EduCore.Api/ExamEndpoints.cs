@@ -240,25 +240,32 @@ public static class ExamEndpoints
             if (answers.Length > 65536) return Results.StatusCode(413);
             var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? http.User.FindFirstValue("sub");
             if (!Guid.TryParse(userId, out var uid)) return Results.Forbid();
-            var openStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            await db.Database.OpenConnectionAsync(ct);
-            metrics.DbOpen(System.Diagnostics.Stopwatch.GetElapsedTime(openStarted).TotalMilliseconds);
-            try
+            var item = new TenantScopedSubmit.Item(tenant.TenantId, attemptId, studentId.Value, uid, request.IdempotencyKey, answers);
+            var batcher = http.RequestServices.GetRequiredService<SubmitBatcher>();
+            string response;
+            var txStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (batcher.Enabled)
             {
-                var connection = (NpgsqlConnection)db.Database.GetDbConnection();
-                await using var command = new NpgsqlCommand(
-                    "WITH tenant_context AS MATERIALIZED (SELECT set_config('app.tenant_id', @tenant_text, true)) " +
-                    "SELECT public.submit_exam(@tenant,@attempt,@student,@user_id,@key,@answers) FROM tenant_context", connection);
-                command.Parameters.AddWithValue("tenant_text", NpgsqlDbType.Text, tenant.TenantId.ToString());
-                command.Parameters.AddWithValue("tenant", NpgsqlDbType.Uuid, tenant.TenantId);
-                command.Parameters.AddWithValue("attempt", NpgsqlDbType.Uuid, attemptId);
-                command.Parameters.AddWithValue("student", NpgsqlDbType.Uuid, studentId.Value);
-                command.Parameters.AddWithValue("user_id", NpgsqlDbType.Uuid, uid);
-                command.Parameters.AddWithValue("key", NpgsqlDbType.Uuid, request.IdempotencyKey);
-                command.Parameters.AddWithValue("answers", NpgsqlDbType.Jsonb, answers);
-                var txStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-                var response = (string)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException("Missing submission result"));
+                // Group commit: returns only after the batch transaction containing this submission has committed.
+                response = await batcher.SubmitAsync(item);
                 metrics.Transaction(System.Diagnostics.Stopwatch.GetElapsedTime(txStarted).TotalMilliseconds);
+            }
+            else
+            {
+                var openStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                await db.Database.OpenConnectionAsync(ct);
+                metrics.DbOpen(System.Diagnostics.Stopwatch.GetElapsedTime(openStarted).TotalMilliseconds);
+                try
+                {
+                    await using var command = new NpgsqlCommand(TenantScopedSubmit.Sql, (NpgsqlConnection)db.Database.GetDbConnection());
+                    TenantScopedSubmit.Bind(command.Parameters, item);
+                    txStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    response = (string)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException("Missing submission result"));
+                    metrics.Transaction(System.Diagnostics.Stopwatch.GetElapsedTime(txStarted).TotalMilliseconds);
+                }
+                finally { await db.Database.CloseConnectionAsync(); }
+            }
+            {
                 using var document = JsonDocument.Parse(response);
                 var root = document.RootElement;
                 var code = root.GetProperty("code").GetInt32();
@@ -272,7 +279,6 @@ public static class ExamEndpoints
                     400 => Results.BadRequest(), 403 => Results.Forbid(), 404 => Results.NotFound(), _ => Results.Conflict()
                 };
             }
-            finally { await db.Database.CloseConnectionAsync(); }
         }).RequireRateLimiting("submissions")
           .AddEndpointFilter(async (context, next) =>
               await context.HttpContext.RequestServices.GetRequiredService<SubmissionConcurrency>().InvokeAsync(context, next));

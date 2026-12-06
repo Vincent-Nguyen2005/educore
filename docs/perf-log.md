@@ -134,3 +134,107 @@ Kịch bản: `tests/benchmark-noisy-neighbor.ps1`, A 100 lượt/10s cùng B 2.
 | `c77674ab9f19` | D, lặp lại | 15,95 ms | 11,78 ms | 0,7× | 2.000 / 10,7 ms | 0/0/0 | ĐẠT |
 
 Kết luận D: **chưa ổn định**, đạt 1/2 lượt. Mẫu của A chỉ có 100 request nên p95 là giá trị lớn thứ 5 và rất nhạy với nhiễu. Theo số đo, phần ảnh hưởng còn lại tới A là tranh chấp CPU của PostgreSQL và host (B cùng worker xử lý receipt của B). Cổng admission không cô lập được CPU của DB. Cần thêm: tăng số mẫu của A, cô lập tài nguyên DB theo tenant (pool/instance riêng cho tenant lớn), đo trên hạ tầng mục tiêu. Số baseline 55 ms / 1,64 s trong báo cáo cũ được đo trên máy khác; không so trực tiếp.
+
+## E — Tiêu chí ADR-009, bộ sinh tải vòng hở, tạm dừng giờ cao điểm và gom commit (06/12/2026)
+
+### E1. Vì sao đổi tiêu chí
+
+Request thứ *i* được phát ở giây `5 × i / 8000`, nên request cuối bắt đầu ở giây 4,999375. Muốn nó ACK trước mốc 5,00 s
+thì toàn bộ đường đi (HTTP, JWT, admission, commit bền vững) phải xong trong dưới 0,625 ms. Mọi request bắt đầu trong
+khoảng `(5 − t, 5]`, với *t* là thời gian xử lý của chính nó, luôn trượt khỏi cửa sổ. Vì vậy chỉ số "8.000 ACK trong 5 s"
+không thể đạt 100 % về nguyên lý với bất kỳ hệ thống nào có thời gian xử lý lớn hơn 0. Quyết định chi tiết ở
+[ADR-009](../adr/009-burst-metric.md).
+
+- **Tiêu chí ĐẠT mới:** `requestsStartedWithinSchedule = 8000`, `acknowledged = 8000`, `p95 < 1000 ms`,
+  `lostAcknowledged = 0`, `duplicates = 0`.
+- **Chỉ số phụ:** "ACK trong cửa sổ 5 s", vẫn in ở panel load-demo, `run-load-dotnet.ps1`, `p5-repeat.ps1` và
+  `burst-adr009.ps1`.
+
+Bộ sinh tải đổi sang **vòng hở**: một luồng riêng phát request đúng lịch và không có giới hạn đồng thời phía client.
+`sentAt` ghi lúc phát, độ trễ đo từ `sentAt`. Bản cũ ghi `sentAt` sau semaphore 2.000 nên có lượt chỉ "bắt đầu" được
+7.979–7.997 request trong 5 s. Sau khi sửa, 8.000/8.000 request được phát trong lịch ở mọi lượt có đủ tải, độ lệch lịch
+lớn nhất khoảng 24–27 ms.
+
+**Tính lại các lượt cũ** (`tests/recompute-burst-criteria.ps1`):
+- `results/burst-recompute-adr009-before.json`, 31 file 8.000/5 s có trước đợt này (29 đủ trường): tiêu chí mới
+  **1 đạt / 28 chưa đạt**; tiêu chí cũ 0 đạt / 29. Lượt đạt duy nhất là `qa01-dotnet-8000-5-2ab068079719` (1 API, 21:42, p95 363 ms). Mọi lượt chưa đạt
+  đều trượt ở `started < 8000`, `acknowledged < 8000` hoặc p95 ≥ 1 s.
+- `results/burst-recompute-adr009-after.json`, toàn bộ 61 file gồm cả các lượt của đợt E (59 đủ trường): tiêu chí mới
+  **12 đạt / 47 chưa đạt**; tiêu chí cũ **0 đạt / 59**. Không lượt nào từng đạt tiêu chí cũ, kể cả các lượt p95 42 ms,
+  đúng như phân tích ở trên.
+
+### E2. Hai thay đổi phía server
+
+1. **Tạm dừng giờ cao điểm** (`PeakGate`, `Peak:Enabled`). `ExamWindowMonitor` đếm số lượt thi đang mở trên các đề sẽ
+   đóng trong `Peak:LeadSeconds` (180 s). Khi tổng ≥ `Peak:MinOpenAttempts` (500), `OutboxPublisher` ngừng đọc outbox và
+   `SubmissionWorker` giữ message (chưa ack) cho tới khi cửa sổ kết thúc, tối đa `Peak:MaxPauseSeconds` (300 s). Receipt
+   và outbox đã commit trước khi trả 202, nên tạm dừng chỉ làm chậm việc chấm bài, không thể làm mất bài. Log
+   `PEAK_DEFER on/off` cho thấy cửa sổ bật khoảng 5 s trước burst và tắt ngay khi 8.000 lượt đã nộp.
+   - Bản đầu dùng cửa sổ 10 phút của pre-scaling với trần 120 s. Trong kỳ thi thật, trần đó hết trước đợt nộp ở phút
+     cuối, nên đã đổi sang cửa sổ 180 s trước giờ đóng. Đề của bài thử tải giờ đóng sau 150 s (trước là 8 phút) để mô
+     phỏng đợt nộp sát giờ đóng; lịch gửi không đổi.
+2. **Gom commit** (`SubmitBatcher`, `Submit:GroupCommit:Enabled`). Bài nộp đến trong 5 ms được gom thành một
+   `NpgsqlBatch` trong một transaction: một round trip, một commit bền vững (`synchronous_commit = on`), tối đa 64 bài.
+   Mỗi bài vẫn nhận kết quả `submit_exam` riêng, và chỉ sau khi COMMIT trả về.
+   - Mỗi câu lệnh tự `set_config('app.tenant_id', …, true)` ngay trước khi gọi hàm, nên ngữ cảnh tenant không lẫn
+     giữa các bài. Tenant lấy từ `TenantContext` phía server, câu lệnh dùng chung `TenantScopedSubmit` với đường
+     autocommit.
+   - Lô lỗi thì rollback rồi chạy lại từng bài; `submit_exam` idempotent theo khoá nên không sinh bài trùng.
+   - Mỗi API có 8 executor, pool riêng 8 kết nối.
+
+### E3. Đo tách hiệu ứng (2 API sau nginx LB + 2 worker, warm-up 2.000/10 s, 3 lượt liên tiếp mỗi cấu hình)
+
+Permit 40/replica, pool 50. CPU của DB = số CPU-giây của container `net-db` (cgroup `usage_usec`) từ ngay trước request
+đầu tới ngay sau response cuối. Các lượt trước khi có phép đo này để trống cột CPU.
+
+| Cấu hình | File | Đạt (mới) | p95 trung vị [min..max] ms | ACK tổng | ACK ≤ 5 s (phụ) | CPU-giây DB |
+|---|---|---|---|---|---|---|
+| Baseline (bộ sinh tải mới) | `burst-adr009-baseline-20261206-221905` | 0/3 | 1.857 [1.379..2.582] | 7.930–8.000 | 5.228 [3.907..5.816] | – |
+| Baseline, lặp lại | `burst-adr009-baseline-20261206-223619` | 0/3 | 2.085 [1.563..2.115] | 8.000 | 4.794 [4.687..5.685] | 29,88 [28,85..31,74] |
+| Chỉ tạm dừng giờ cao điểm (bản đầu) | `burst-adr009-peak-20261206-222437` | 2/3 | 410 [189..1.247] | 8.000 | 7.298 [6.287..7.956] | – |
+| Chỉ tạm dừng giờ cao điểm (bản đầu), lặp lại | `burst-adr009-peak-20261206-224732` | 0/3 | 5.501 [3.933..5.730] | 3.120–5.326 (429, lỗi kết nối) | 1.379 [1.256..2.073] | 38,02 [33,93..41,45] |
+| Chỉ gom commit | `burst-adr009-groupcommit-20261206-225342` | 0/3 | 5.182 [4.051..5.455] | 3.948–4.132 (429) | 1.558 [1.388..1.644] | 24,30 [23,94..24,58] |
+| Tạm dừng + gom commit, lô tối đa 1 (chỉ giới hạn đồng thời) | `burst-adr009-peak-gc-batch1-20261206-230525` | 0/3 | 5.054 [4.997..5.286] | 2.991–3.390 (429) | 1.034 [997..1.193] | 26,99 [23,90..27,75] |
+| Tạm dừng + gom commit | `burst-adr009-peak-groupcommit-20261206-223026` | 3/3 | 63 [39..66] | 8.000 | 7.978 [7.911..7.980] | – |
+| Tạm dừng + gom commit, lặp lại | `burst-adr009-peak-groupcommit-20261206-231053` | 3/3 | 91 [65..259] | 8.000 | 7.957 [7.952..7.978] | 20,40 [20,27..21,02] |
+| **Cuối cùng** (cửa sổ 180 s, mặc định mới) | `burst-adr009-final-20261206-231739` | **3/3** | **58 [42..105]** | **8.000** | **7.975 [7.965..7.978]** | **20,13 [19,53..20,64]** |
+| Xác nhận trên image có bản sửa worker — **không hợp lệ** | `invalid-host-contention-burst-adr009-final-image-20261206-234840` | 0/3 | 4.652 [4.159..5.055] | 4.715–5.505 (429) | 1.941 [1.860..2.201] | 27,42 [26,66..30,43] |
+
+Nhận xét theo số đo:
+- Chỉ một trong hai thay đổi thì **không ổn định** hoặc **không đạt**. Chỉ tạm dừng giờ cao điểm: 2/6 lượt đạt. Chỉ gom
+  commit: 0/3. Khi worker và publisher còn chạy, kích thước lô trung bình chỉ 3,3–3,5 nhưng 16 executor bị nghẽn
+  round trip, dù DB chỉ dùng khoảng 2,5 core.
+- Lượt "lô tối đa 1" loại trừ giả thuyết rằng lợi ích chỉ đến từ giới hạn số giao dịch đồng thời: cùng 8 executor/API
+  nhưng không gom thì 0/3. Phần gom lô (trung bình 1,6–2,2 bài/lô, tối đa 10) là cần thiết.
+- Kết hợp cả hai: **9/9 lượt đạt** qua ba loạt. CPU-giây của DB trong burst giảm từ 29,88 (baseline) xuống 20,13
+  (**−33 %**), p95 trung vị từ 2.085 ms xuống 58 ms, ACK cuối lúc 5,01–5,02 s. Gom commit được **giữ lại** vì CPU và p95
+  đều giảm.
+- Cái giá: việc chấm bài bắt đầu sau khi cửa sổ tắt. Thời gian để 8.000 receipt thành `Processed` là 39–41 s, tương
+  đương baseline (36–45 s) vì worker không còn tranh CPU với submit.
+- Các lượt baseline ở đây tệ hơn lượt tốt nhất trước (1 API, p95 163–865 ms) vì 2 worker và publisher chạy song song với
+  burst và độ trễ giờ tính cả chờ ở client. Không so trực tiếp với bảng C6.
+
+Lượt xác nhận cuối **không hợp lệ**: một ứng dụng khác trên host (game, khởi động 23:30, sau lượt "Cuối cùng") chiếm
+khoảng 1,4 core; tải CPU của host là 68 % khi stack rảnh. Ngay warm-up đã có p95 496 ms (các loạt khác 46–61 ms), và bộ sinh
+tải chỉ phát đúng lịch được 7.873–7.926 request ở 2/3 lượt, tức chính bộ sinh tải cũng thiếu CPU. Không tắt ứng dụng đó
+trong lúc đo. File được giữ lại với tiền tố `invalid-host-contention-`, và các lượt này vẫn được tính là CHƯA ĐẠT trong bảng
+tính lại. Image xác nhận chỉ khác image của lượt "Cuối cùng" ở bản sửa worker (xem E4), không đụng đường submit. Cần
+chạy lại `tests/burst-adr009.ps1 -Label final-image -PeakDefer -GroupCommit` khi host rảnh.
+
+### E4. Hồi quy sau thay đổi
+
+- RLS: 44 assertion PASS, chạy hai lần.
+- Unit: 22/22.
+- Integration suite: 13/13 PASS, chạy hai lần (`results/adr009-integration-suite-20261206*.log`). Stack mặc định bật
+  cả hai thay đổi, nên mọi luồng submit trong suite đi qua group commit.
+- Reliability-restart lần 1 **chưa đạt** (`results/reliability-20261206-162639-5af97715085e.json`): 200/200 ACK, lưu đủ,
+  0 mất, 0 trùng, nhưng chỉ 198/200 được xử lý. Nguyên nhân là lỗi có sẵn từ trước, không do đợt E:
+  - Worker restart đúng lúc 2 message đang được giao.
+  - Worker mới nhận lại hai message đó trước khi tenant catalog nạp tenant `loadtest`, vốn được provision lúc runtime.
+  - Worker coi đó là tenant lạ và reject thẳng vào DLQ (`x-first-death-reason: rejected`).
+  - Đã sửa: gặp tenant lạ thì refresh catalog rồi thử lại; vẫn không có thì nack requeue để `x-delivery-limit` quyết định.
+  - Lần chạy lại **ĐẠT** (`results/reliability-20261206-163150-dd2dbf122fc2.json`): 200/200 xử lý, 0 mất, 0 trùng.
+  - Hai receipt của lần chạy lỗi còn trong DLQ và trong tenant `loadtest`; giữ lại làm bằng chứng.
+
+Giới hạn: một máy 12 luồng chạy chung DB, RabbitMQ, 2 API, 2 worker, LB và bộ sinh tải. Ngưỡng 500 lượt và cửa sổ 180 s
+là cấu hình đề xuất, chưa kiểm chứng với lịch thi thật. Chưa đo cấu hình 1 API với hai thay đổi này.

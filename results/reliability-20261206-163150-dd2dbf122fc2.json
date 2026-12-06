@@ -1,0 +1,89 @@
+{
+  "run": "dd2dbf122fc2",
+  "tenant": "loadtest",
+  "students": 200,
+  "durationSeconds": 150,
+  "schedule": "api@30,worker@60,redis@90",
+  "answerRatePerStudentPerSecond": 1,
+  "clientSyncIntervalSeconds": 5,
+  "totalAnswers": 16990,
+  "syncRequests": 3069,
+  "syncFailures": 70,
+  "statusCodes": {
+    "submit:0": 5,
+    "submit:202": 200,
+    "sync:0": 70,
+    "sync:200": 2999
+  },
+  "events": [
+    {
+      "service": "api",
+      "container": "educore-net-api-1",
+      "at": 30,
+      "dockerRestartSeconds": 0.59,
+      "recoverySeconds": 3.45,
+      "probedStudents": 173,
+      "probeErrors": 0,
+      "studentsWithLostAckedAutosave": 0,
+      "lostAckedAutosaveSecondsTotal": 0,
+      "lostAckedAutosaveSecondsMax": 0,
+      "allOpenStudentsResyncedSecondsAfterProbe": 5.36,
+      "maxUnsyncedSecondsSoFar": 14
+    },
+    {
+      "service": "worker",
+      "container": "educore-net-worker-1",
+      "at": 60,
+      "dockerRestartSeconds": 0.47,
+      "recoverySeconds": 0,
+      "probedStudents": 127,
+      "probeErrors": 0,
+      "studentsWithLostAckedAutosave": 0,
+      "lostAckedAutosaveSecondsTotal": 0,
+      "lostAckedAutosaveSecondsMax": 0,
+      "allOpenStudentsResyncedSecondsAfterProbe": 4.37,
+      "maxUnsyncedSecondsSoFar": 14
+    },
+    {
+      "service": "redis",
+      "container": "educore-net-redis-1",
+      "at": 90,
+      "dockerRestartSeconds": 0.41,
+      "recoverySeconds": 0,
+      "probedStudents": 77,
+      "probeErrors": 0,
+      "studentsWithLostAckedAutosave": 0,
+      "lostAckedAutosaveSecondsTotal": 0,
+      "lostAckedAutosaveSecondsMax": 0,
+      "allOpenStudentsResyncedSecondsAfterProbe": 4.42,
+      "maxUnsyncedSecondsSoFar": 14
+    }
+  ],
+  "workLostIfDeviceAlsoFailed": {
+    "description": "max seconds of answers held only on the device (not yet acknowledged by the server) per student",
+    "maxSeconds": 14,
+    "p95Seconds": 14,
+    "medianSeconds": 4.96
+  },
+  "acknowledgedAutosaveLost": {
+    "totalSeconds": 0,
+    "maxSecondsPerStudent": 0
+  },
+  "receipts": {
+    "submitted": 200,
+    "clientAcknowledged": 200,
+    "stored": 200,
+    "processed": 200,
+    "lost": 0,
+    "duplicates": 0,
+    "neverAcknowledged": 0,
+    "submitRetries": 5,
+    "drainSecondsAfterAnswering": 1.05
+  },
+  "criteria": {
+    "workLostAtMost30s": true,
+    "zeroLostReceipts": true,
+    "allProcessed": true
+  },
+  "finishedAtSeconds": 140.1
+}

@@ -1,0 +1,56 @@
+{
+  "run": "8c5e0c4ddee5",
+  "tenant": "loadtest",
+  "count": 8000,
+  "seconds": 5,
+  "maxConcurrent": 8000,
+  "elapsedSeconds": 5.12,
+  "acknowledged": 8000,
+  "errors": 0,
+  "generated": 8000,
+  "timeouts": 0,
+  "droppedFromArrivalWindow": 0,
+  "lastAcknowledgedAtSeconds": 5.02,
+  "statusCodes": {
+    "202": 8000
+  },
+  "requestsStartedWithinSchedule": 8000,
+  "acknowledgedWithinSchedule": 7965,
+  "requestsStartedWithin60Seconds": 8000,
+  "acknowledgedWithin60Seconds": 8000,
+  "p50Ms": 17.63,
+  "p95Ms": 41.66,
+  "p99Ms": 93.36,
+  "throughputPerSecond": 1563.37,
+  "processed": 8000,
+  "persisted": 8000,
+  "duplicates": 0,
+  "drainSeconds": 40.5,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0,
+  "resolvedByKey": 0,
+  "lookupFailures": 0,
+  "persistedNotTraceableByKey": 0,
+  "acknowledgedReceiptIdsMatched": 8000,
+  "apiInstances": 1,
+  "dispatchLagMsP99": 0.024,
+  "dispatchLagMsMax": 6.613,
+  "latencyMeasuredFrom": "dispatch",
+  "burstSeconds": 5.02,
+  "burstCpu": {
+    "educore-net-db-1": {
+      "cpuSeconds": 20.64,
+      "meanCores": 4.11
+    }
+  },
+  "verdict": {
+    "criterion": "ADR-009: requestsStartedWithinSchedule = count, acknowledged = count, p95 \u003C 1000 ms, lostAcknowledged = 0, duplicates = 0",
+    "passed": true,
+    "secondary": {
+      "name": "acknowledgedWithinSchedule",
+      "value": 7965,
+      "of": 8000,
+      "passedOldCriterion": false
+    }
+  }
+}

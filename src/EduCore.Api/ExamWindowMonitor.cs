@@ -7,7 +7,7 @@ namespace EduCore.Api;
 // Scheduled pre-scaling: exam close times are known in advance, so admission capacity for a tenant is raised
 // while it has open attempts on exams that close within the configured window (default 10 minutes).
 public sealed class ExamWindowMonitor(IServiceScopeFactory scopes, TenantCatalog catalog, IConfiguration config,
-    ILogger<ExamWindowMonitor> logger) : BackgroundService
+    PeakGate peak, ILogger<ExamWindowMonitor> logger) : BackgroundService
 {
     private readonly ConcurrentDictionary<Guid, int> _openAttemptsClosingSoon = new();
 
@@ -42,6 +42,7 @@ public sealed class ExamWindowMonitor(IServiceScopeFactory scopes, TenantCatalog
             {
                 var now = DateTimeOffset.UtcNow;
                 var until = now + window;
+                var closingNow = 0;
                 foreach (var slug in catalog.Slugs)
                 {
                     using var scope = scopes.CreateScope();
@@ -50,10 +51,19 @@ public sealed class ExamWindowMonitor(IServiceScopeFactory scopes, TenantCatalog
                     var count = await scope.ServiceProvider.GetRequiredService<TenantDbSession>().RunAsync(db =>
                         db.ExamAttempts.CountAsync(a => a.Status == "Open" && db.Exams.Any(e => e.Id == a.ExamId &&
                             e.OpensAt <= now && e.ClosesAt > now && e.ClosesAt <= until), stoppingToken), stoppingToken);
+                    if (peak.Enabled)
+                    {
+                        // Peak deferral uses a shorter lead window: the end-of-exam rush happens in the last minutes.
+                        var leadUntil = now + peak.Lead;
+                        closingNow += await scope.ServiceProvider.GetRequiredService<TenantDbSession>().RunAsync(db =>
+                            db.ExamAttempts.CountAsync(a => a.Status == "Open" && db.Exams.Any(e => e.Id == a.ExamId &&
+                                e.OpensAt <= now && e.ClosesAt > now && e.ClosesAt <= leadUntil), stoppingToken), stoppingToken);
+                    }
                     var previous = _openAttemptsClosingSoon.GetValueOrDefault(definition.Id);
                     _openAttemptsClosingSoon[definition.Id] = count;
                     if (count != previous) logger.LogInformation("PRESCALE tenant={Tenant} openAttemptsClosingSoon={Count}", slug, count);
                 }
+                peak.Update(closingNow);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "Exam window refresh failed; keeping last values"); }
         } while (await timer.WaitForNextTickAsync(stoppingToken));

@@ -1,0 +1,49 @@
+{
+  "run": "09190ae071a9",
+  "tenant": "loadtest",
+  "count": 8000,
+  "seconds": 5,
+  "maxConcurrent": 8000,
+  "elapsedSeconds": 5.71,
+  "acknowledged": 8000,
+  "errors": 0,
+  "generated": 8000,
+  "timeouts": 0,
+  "droppedFromArrivalWindow": 0,
+  "lastAcknowledgedAtSeconds": 5.71,
+  "statusCodes": {
+    "202": 8000
+  },
+  "requestsStartedWithinSchedule": 8000,
+  "acknowledgedWithinSchedule": 6287,
+  "requestsStartedWithin60Seconds": 8000,
+  "acknowledgedWithin60Seconds": 8000,
+  "p50Ms": 1092.2,
+  "p95Ms": 1246.92,
+  "p99Ms": 1289.8,
+  "throughputPerSecond": 1400.33,
+  "processed": 8000,
+  "persisted": 8000,
+  "duplicates": 0,
+  "drainSeconds": 60.38,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0,
+  "resolvedByKey": 0,
+  "lookupFailures": 0,
+  "persistedNotTraceableByKey": 0,
+  "acknowledgedReceiptIdsMatched": 8000,
+  "apiInstances": 1,
+  "dispatchLagMsP99": 12.05,
+  "dispatchLagMsMax": 29.176,
+  "latencyMeasuredFrom": "dispatch",
+  "verdict": {
+    "criterion": "ADR-009: requestsStartedWithinSchedule = count, acknowledged = count, p95 \u003C 1000 ms, lostAcknowledged = 0, duplicates = 0",
+    "passed": false,
+    "secondary": {
+      "name": "acknowledgedWithinSchedule",
+      "value": 6287,
+      "of": 8000,
+      "passedOldCriterion": false
+    }
+  }
+}

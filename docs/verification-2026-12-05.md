@@ -72,3 +72,15 @@ Lỗi tìm thấy và đã sửa trong đợt này:
 
 Giới hạn còn lại: QA-01 burst 8.000/5s chưa đạt ở bất kỳ lượt nào; generator chạy chung máy với stack. Noisy neighbour
 chưa ổn định dưới 2×. Chưa có restore theo tenant. Ngưỡng tách tenant lớn trong `docs/cost-model.md` mới là đề xuất.
+
+## Bổ sung 06/12/2026 tối — ADR-009 burst
+
+| Hạng mục | Lệnh | Kết quả | Trạng thái |
+|---|---|---|---|
+| Tính lại lượt cũ theo ADR-009 | `tests/recompute-burst-criteria.ps1` | Trước: 1 đạt / 28 chưa đạt; toàn bộ sau đợt: 12 / 47; tiêu chí cũ 0 / 59 | Đạt |
+| Baseline 2 API + 2 worker (bộ sinh tải mới) | `tests/burst-adr009.ps1 -Label baseline` | 0/3; p95 trung vị 2.085 ms (1.563–2.115); ACK ≤ 5 s 4.794 (4.687–5.685); DB 29,88 CPU-giây | Chưa đạt |
+| Tạm dừng giờ cao điểm + gom commit | `tests/burst-adr009.ps1 -Label final -PeakDefer -GroupCommit` | 3/3; p95 trung vị 58 ms (42–105); ACK 8.000 mỗi lượt; ACK ≤ 5 s 7.975 (7.965–7.978); DB 20,13 CPU-giây; 0 mất, 0 trùng | Đạt |
+| Xác nhận trên image cuối | như trên, `-Label final-image` | 0/3, host bị ứng dụng khác chiếm CPU; file `invalid-host-contention-*` | Không hợp lệ, cần chạy lại |
+| RLS | `tests/run-rls-dotnet.ps1` | 44 assertion PASS (2 lần) | Đạt |
+| Integration | `tests/run-integration-suite.ps1` | 13/13 PASS (2 lần), group commit bật mặc định | Đạt |
+| Reliability-restart | `tests/reliability-restart.ps1` | Lần 1: 198/200 xử lý (race worker/catalog có từ trước) → sửa → lần 2: 200/200, 0 mất, 0 trùng | Đạt sau khi sửa |
