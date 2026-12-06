@@ -1,0 +1,276 @@
+{
+  "date": "2026-12-06",
+  "criteria": "8000 ACK within 5 s, p95 < 1000 ms, 0 lost, 0 duplicates (not relaxed)",
+  "host": "12 logical CPUs, Docker Desktop; load generator on the same host",
+  "burst": {
+    "generator_4cpu_0xF00_belownormal": {
+      "runs": [
+        {
+          "run": "f0bb66f5c6e6",
+          "file": "qa01-dotnet-8000-5-f0bb66f5c6e6.json",
+          "startedWithin5s": 3651,
+          "ackWithin5s": 988,
+          "acknowledged": 5698,
+          "p95Ms": 3713.79,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 5698,
+            "429": 2302
+          },
+          "pass": false
+        },
+        {
+          "run": "fa52889fc098",
+          "file": "qa01-dotnet-8000-5-fa52889fc098.json",
+          "startedWithin5s": 4984,
+          "ackWithin5s": 2271,
+          "acknowledged": 6581,
+          "p95Ms": 3186.63,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 6581,
+            "429": 1419
+          },
+          "pass": false
+        },
+        {
+          "run": "26cc3c83d460",
+          "file": "qa01-dotnet-8000-5-26cc3c83d460.json",
+          "startedWithin5s": 3983,
+          "ackWithin5s": 1983,
+          "acknowledged": 6052,
+          "p95Ms": 3282.26,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 6052,
+            "429": 1948
+          },
+          "pass": false
+        }
+      ],
+      "ackWithin5s": {
+        "median": 1983,
+        "min": 988,
+        "max": 2271
+      },
+      "startedWithin5s": {
+        "median": 3983,
+        "min": 3651,
+        "max": 4984
+      },
+      "p95Ms": {
+        "median": 3282.26,
+        "min": 3186.63,
+        "max": 3713.79
+      },
+      "passedRuns": 0
+    },
+    "generator_8cpu_0xFF0_belownormal": {
+      "runs": [
+        {
+          "run": "fe120f7709bb",
+          "file": "qa01-dotnet-8000-5-fe120f7709bb.json",
+          "startedWithin5s": 4668,
+          "ackWithin5s": 2137,
+          "acknowledged": 7093,
+          "p95Ms": 3165.98,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 7093,
+            "429": 907
+          },
+          "pass": false
+        },
+        {
+          "run": "2cf46d468182",
+          "file": "qa01-dotnet-8000-5-2cf46d468182.json",
+          "startedWithin5s": 5014,
+          "ackWithin5s": 3014,
+          "acknowledged": 7912,
+          "p95Ms": 3075.58,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 7912,
+            "429": 88
+          },
+          "pass": false
+        },
+        {
+          "run": "7150b259610c",
+          "file": "qa01-dotnet-8000-5-7150b259610c.json",
+          "startedWithin5s": 4944,
+          "ackWithin5s": 2944,
+          "acknowledged": 7746,
+          "p95Ms": 3113.74,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 7746,
+            "429": 254
+          },
+          "pass": false
+        }
+      ],
+      "ackWithin5s": {
+        "median": 2944,
+        "min": 2137,
+        "max": 3014
+      },
+      "startedWithin5s": {
+        "median": 4944,
+        "min": 4668,
+        "max": 5014
+      },
+      "p95Ms": {
+        "median": 3113.74,
+        "min": 3075.58,
+        "max": 3165.98
+      },
+      "passedRuns": 0
+    },
+    "generator_uncapped_normal": {
+      "runs": [
+        {
+          "run": "ffc954bb6a97",
+          "file": "qa01-dotnet-8000-5-ffc954bb6a97.json",
+          "startedWithin5s": 7987,
+          "ackWithin5s": 7957,
+          "acknowledged": 8000,
+          "p95Ms": 163.61,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 8000
+          },
+          "pass": false
+        },
+        {
+          "run": "62bad9e5fcb9",
+          "file": "qa01-dotnet-8000-5-62bad9e5fcb9.json",
+          "startedWithin5s": 7997,
+          "ackWithin5s": 7494,
+          "acknowledged": 8000,
+          "p95Ms": 288.65,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 8000
+          },
+          "pass": false
+        },
+        {
+          "run": "9bcdd9d4242a",
+          "file": "qa01-dotnet-8000-5-9bcdd9d4242a.json",
+          "startedWithin5s": 7979,
+          "ackWithin5s": 6779,
+          "acknowledged": 8000,
+          "p95Ms": 865.13,
+          "lost": 0,
+          "duplicates": 0,
+          "statusCodes": {
+            "202": 8000
+          },
+          "pass": false
+        }
+      ],
+      "ackWithin5s": {
+        "median": 7494,
+        "min": 6779,
+        "max": 7957
+      },
+      "startedWithin5s": {
+        "median": 7987,
+        "min": 7979,
+        "max": 7997
+      },
+      "p95Ms": {
+        "median": 288.65,
+        "min": 163.61,
+        "max": 865.13
+      },
+      "passedRuns": 0
+    }
+  },
+  "noisyNeighbor_generator_4cpu": {
+    "runs": [
+      {
+        "run": 1,
+        "aloneFile": "qa01-dotnet-100-10-ebd95f355e1a.json",
+        "withBFile": "qa01-dotnet-100-10-dbe06a70d10c.json",
+        "bFile": "qa01-dotnet-2000-10-2a820de22542.json",
+        "aAloneP95Ms": 31.31,
+        "aWithBP95Ms": 101.34,
+        "ratio": 3.24,
+        "aAckWithin10s": 100,
+        "bAck": 2000,
+        "bP95Ms": 123.6,
+        "lost": 0,
+        "duplicates": 0
+      },
+      {
+        "run": 2,
+        "aloneFile": "qa01-dotnet-100-10-e8fd2659f85c.json",
+        "withBFile": "qa01-dotnet-100-10-a578ac9fa1bc.json",
+        "bFile": "qa01-dotnet-2000-10-a14d82ef30a7.json",
+        "aAloneP95Ms": 16.63,
+        "aWithBP95Ms": 33.77,
+        "ratio": 2.03,
+        "aAckWithin10s": 100,
+        "bAck": 2000,
+        "bP95Ms": 30.79,
+        "lost": 0,
+        "duplicates": 0
+      },
+      {
+        "run": 3,
+        "aloneFile": "qa01-dotnet-100-10-ade1e4850e0e.json",
+        "withBFile": "qa01-dotnet-100-10-8bf8a4b3a050.json",
+        "bFile": "qa01-dotnet-2000-10-1cdf4db43c4f.json",
+        "aAloneP95Ms": 14.9,
+        "aWithBP95Ms": 15.78,
+        "ratio": 1.06,
+        "aAckWithin10s": 100,
+        "bAck": 2000,
+        "bP95Ms": 12.55,
+        "lost": 0,
+        "duplicates": 0
+      }
+    ],
+    "aAloneP95Ms": {
+      "median": 16.63,
+      "min": 14.9,
+      "max": 31.31,
+      "values": [
+        14.9,
+        16.63,
+        31.31
+      ]
+    },
+    "aWithBP95Ms": {
+      "median": 33.77,
+      "min": 15.78,
+      "max": 101.34,
+      "values": [
+        15.78,
+        33.77,
+        101.34
+      ]
+    },
+    "ratio": {
+      "median": 2.03,
+      "min": 1.06,
+      "max": 3.24,
+      "values": [
+        1.06,
+        2.03,
+        3.24
+      ]
+    },
+    "earlierIncompleteSeries": "results/p5-run1-mask0xF00.log (ratios 2.48x, 3.52x; run 3 A-alone produced no result file)"
+  }
+}

@@ -1,0 +1,76 @@
+﻿{
+    "stamp":  "20261206-202416",
+    "runs":  3,
+    "loadGeneratorAffinityMask":  "0xFF0",
+    "loadGeneratorPriority":  "BelowNormal",
+    "host":  {
+                 "logicalCpus":  12
+             },
+    "burst":  {
+                  "criteria":  "8000 ACK within 5 s, p95 \u003c 1000 ms, 0 lost, 0 duplicates",
+                  "runs":  [
+                               {
+                                   "run":  1,
+                                   "file":  "qa01-dotnet-8000-5-fe120f7709bb.json",
+                                   "ackWithin5s":  2137,
+                                   "acknowledged":  7093,
+                                   "p95Ms":  3165.98,
+                                   "lost":  0,
+                                   "duplicates":  0,
+                                   "errors":  907,
+                                   "pass":  false
+                               },
+                               {
+                                   "run":  2,
+                                   "file":  "qa01-dotnet-8000-5-2cf46d468182.json",
+                                   "ackWithin5s":  3014,
+                                   "acknowledged":  7912,
+                                   "p95Ms":  3075.58,
+                                   "lost":  0,
+                                   "duplicates":  0,
+                                   "errors":  88,
+                                   "pass":  false
+                               },
+                               {
+                                   "run":  3,
+                                   "file":  "qa01-dotnet-8000-5-7150b259610c.json",
+                                   "ackWithin5s":  2944,
+                                   "acknowledged":  7746,
+                                   "p95Ms":  3113.74,
+                                   "lost":  0,
+                                   "duplicates":  0,
+                                   "errors":  254,
+                                   "pass":  false
+                               }
+                           ],
+                  "ackWithin5s":  {
+                                      "median":  2944,
+                                      "min":  2137,
+                                      "max":  3014,
+                                      "values":  [
+                                                     2137,
+                                                     2944,
+                                                     3014
+                                                 ]
+                                  },
+                  "p95Ms":  {
+                                "median":  3113.74,
+                                "min":  3075.58,
+                                "max":  3165.98,
+                                "values":  [
+                                               3075.58,
+                                               3113.74,
+                                               3165.98
+                                           ]
+                            },
+                  "passedRuns":  0
+              },
+    "noisyNeighbor":  {
+                          "runs":  [
+
+                                   ],
+                          "aAloneP95Ms":  null,
+                          "aWithBP95Ms":  null,
+                          "ratio":  null
+                      }
+}

@@ -30,7 +30,7 @@ if (-not $SkipBurst) {
         Write-Output "burst run $i/$Runs (8000/5s, loadgen mask 0x$('{0:X}' -f $CpuAffinityMask))"
         Invoke-Quiet { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tests/run-load-dotnet.ps1') -Count 8000 -Seconds 5 -Tenant loadtest -NoBuild -CpuAffinityMask $CpuAffinityMask }
         $r = Get-NewResult 'qa01-dotnet-8000-5-*.json' $since
-        if (-not $r) { throw "burst run $i produced no result file" }
+        if (-not $r) { Write-Output "  burst run $i produced no result file; recorded as incomplete"; $burst += [pscustomobject]@{ run = $i; incomplete = $true; pass = $false }; continue }
         $pass = $r.acknowledgedWithinSchedule -eq 8000 -and $r.p95Ms -lt 1000 -and $r.lostAcknowledged -eq 0 -and $r.duplicates -eq 0
         $burst += [pscustomobject]@{ run = $i; file = $r.file; ackWithin5s = $r.acknowledgedWithinSchedule; acknowledged = $r.acknowledged; p95Ms = $r.p95Ms
             lost = $r.lostAcknowledged; duplicates = $r.duplicates; errors = $r.errors; pass = $pass }
@@ -52,7 +52,11 @@ if (-not $SkipNoisy) {
         Invoke-Quiet { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tests/benchmark-noisy-neighbor.ps1') -CpuAffinityMask $CpuAffinityMask }
         $withB = Get-NewResult 'qa01-dotnet-100-10-*.json' $since
         $b = Get-NewResult 'qa01-dotnet-2000-10-*.json' $since
-        if (-not $alone -or -not $withB -or -not $b) { throw "noisy run $i is missing a result file" }
+        if (-not $alone -or -not $withB -or -not $b) {
+            Write-Output "  noisy run $i is missing a result file (alone=$([bool]$alone) withB=$([bool]$withB) b=$([bool]$b)); recorded as incomplete"
+            $noisy += [pscustomobject]@{ run = $i; incomplete = $true; aloneFile = $alone.file; withBFile = $withB.file; bFile = $b.file }
+            continue
+        }
         $ratio = if ($alone.p95Ms -gt 0) { [math]::Round($withB.p95Ms / $alone.p95Ms, 2) } else { $null }
         $noisy += [pscustomobject]@{ run = $i; aloneFile = $alone.file; withBFile = $withB.file; bFile = $b.file
             aAloneP95Ms = $alone.p95Ms; aWithBP95Ms = $withB.p95Ms; ratio = $ratio; aAckWithin10s = $withB.acknowledgedWithinSchedule
@@ -67,11 +71,11 @@ $summary = [ordered]@{
     stamp = Get-Date -Format 'yyyyMMdd-HHmmss'; runs = $Runs; loadGeneratorAffinityMask = ('0x{0:X}' -f $CpuAffinityMask); loadGeneratorPriority = 'BelowNormal'
     host = [ordered]@{ logicalCpus = [Environment]::ProcessorCount }
     burst = [ordered]@{ criteria = '8000 ACK within 5 s, p95 < 1000 ms, 0 lost, 0 duplicates'; runs = $burst
-        ackWithin5s = (Get-Stats ($burst | ForEach-Object { [double]$_.ackWithin5s })); p95Ms = (Get-Stats ($burst | ForEach-Object { [double]$_.p95Ms }))
+        ackWithin5s = (Get-Stats ($burst | Where-Object { -not $_.incomplete } | ForEach-Object { [double]$_.ackWithin5s })); p95Ms = (Get-Stats ($burst | Where-Object { -not $_.incomplete } | ForEach-Object { [double]$_.p95Ms }))
         passedRuns = @($burst | Where-Object pass).Count }
     noisyNeighbor = [ordered]@{ runs = $noisy
-        aAloneP95Ms = (Get-Stats ($noisy | ForEach-Object { [double]$_.aAloneP95Ms })); aWithBP95Ms = (Get-Stats ($noisy | ForEach-Object { [double]$_.aWithBP95Ms }))
-        ratio = (Get-Stats ($noisy | ForEach-Object { [double]$_.ratio })) }
+        aAloneP95Ms = (Get-Stats ($noisy | Where-Object { -not $_.incomplete } | ForEach-Object { [double]$_.aAloneP95Ms })); aWithBP95Ms = (Get-Stats ($noisy | Where-Object { -not $_.incomplete } | ForEach-Object { [double]$_.aWithBP95Ms }))
+        ratio = (Get-Stats ($noisy | Where-Object { -not $_.incomplete } | ForEach-Object { [double]$_.ratio })) }
 }
 $json = $summary | ConvertTo-Json -Depth 8
 $out = Join-Path $results "p5-repeat-$($summary.stamp).json"
