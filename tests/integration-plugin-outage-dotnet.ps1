@@ -21,7 +21,7 @@ try {
     try {
         $null = Api 'POST' '/api/plugins/notification/install' $admin
         $null = Api 'POST' '/api/plugins/notification/enable' $admin
-        docker stop neducore-net-notification-plugin-1 | Out-Null
+        docker stop educore-net-notification-plugin-1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not stop plugin' }
         $pluginStopped = $true
         $receipt = (Api 'POST' "/api/exam-attempts/$($fixture.attemptId)/submit" $student @{ idempotencyKey=[Guid]::NewGuid().ToString(); answers=@{ "$($fixture.questionId)"='outage test answer' } }).Data
@@ -38,7 +38,7 @@ try {
             Start-Sleep -Milliseconds 500
         }
         if (-not $processed -or -not $retried) { throw "Core submission or plugin retry failed: processed=$processed retried=$retried" }
-        docker start neducore-net-notification-plugin-1 | Out-Null
+        docker start educore-net-notification-plugin-1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not restart plugin' }
         $pluginStopped = $false
         $delivered = $false
@@ -49,14 +49,14 @@ try {
             Start-Sleep -Milliseconds 500
         }
         if (-not $delivered) { throw "Plugin did not recover: $($delivery.status)" }
-        $events = @(docker exec neducore-net-notification-plugin-1 cat /data/notifications.jsonl) | ForEach-Object { $_ | ConvertFrom-Json }
+        $events = @(docker exec educore-net-notification-plugin-1 cat /data/notifications.jsonl) | ForEach-Object { $_ | ConvertFrom-Json }
         $copies = @($events | Where-Object { $_.ReceiptId -eq $receipt.id }).Count
         if ($copies -ne 1) { throw "Plugin journal has $copies copies of receipt $($receipt.id)" }
         $result = @{ receiptId=$receipt.id; coreProcessedDuringOutage=$processed; deliveryRetried=$retried; deliveredAfterRestart=$delivered; pluginEventCopies=$copies }
         $result | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root "results/qa04-plugin-outage-$(Get-Date -Format 'yyyyMMdd-HHmmss').json")
         $result | ConvertTo-Json
     } finally {
-        if ($pluginStopped) { docker start neducore-net-notification-plugin-1 | Out-Null }
+        if ($pluginStopped) { docker start educore-net-notification-plugin-1 | Out-Null }
         try { $null = Api 'DELETE' '/api/plugins/notification' $admin } catch { Write-Warning 'Plugin cleanup needs inspection' }
     }
 } finally { Pop-Location }

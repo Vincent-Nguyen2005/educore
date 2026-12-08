@@ -1,0 +1,145 @@
+﻿{
+    "stamp":  "20261206-231053",
+    "config":  {
+                   "label":  "peak-groupcommit",
+                   "apiReplicas":  2,
+                   "workers":  2,
+                   "groupCommit":  true,
+                   "groupCommitWindowMs":  5,
+                   "groupCommitMaxBatch":  64,
+                   "peakDefer":  true,
+                   "permitsPerReplica":  40,
+                   "apiPool":  50,
+                   "synchronousCommit":  "on"
+               },
+    "runs":  [
+                 {
+                     "run":  1,
+                     "file":  "qa01-dotnet-8000-5-61ba0805af3a.json",
+                     "started":  8000,
+                     "acknowledged":  8000,
+                     "ackWithin5s":  7978,
+                     "p50Ms":  28.07,
+                     "p95Ms":  258.93,
+                     "p99Ms":  302.54,
+                     "lastAckAt":  5.01,
+                     "lost":  0,
+                     "duplicates":  0,
+                     "errors":  0,
+                     "dispatchLagMsMax":  8.785,
+                     "drainSeconds":  44.94,
+                     "dbCpuMeanActivePct":  91.5,
+                     "dbCpuMaxPct":  "448",
+                     "dbCpuSecondsBurst":  20.4,
+                     "dbCoresBurst":  4.07,
+                     "burstSeconds":  5.01,
+                     "groupCommitAvgBatch":  2.2,
+                     "pass":  true
+                 },
+                 {
+                     "run":  2,
+                     "file":  "qa01-dotnet-8000-5-72af94c7edff.json",
+                     "started":  8000,
+                     "acknowledged":  8000,
+                     "ackWithin5s":  7952,
+                     "p50Ms":  24.71,
+                     "p95Ms":  64.94,
+                     "p99Ms":  115.07,
+                     "lastAckAt":  5.02,
+                     "lost":  0,
+                     "duplicates":  0,
+                     "errors":  0,
+                     "dispatchLagMsMax":  5.068,
+                     "drainSeconds":  44.56,
+                     "dbCpuMeanActivePct":  88.8,
+                     "dbCpuMaxPct":  "453",
+                     "dbCpuSecondsBurst":  20.27,
+                     "dbCoresBurst":  4.04,
+                     "burstSeconds":  5.02,
+                     "groupCommitAvgBatch":  2.01,
+                     "pass":  true
+                 },
+                 {
+                     "run":  3,
+                     "file":  "qa01-dotnet-8000-5-564bfb7180c4.json",
+                     "started":  8000,
+                     "acknowledged":  8000,
+                     "ackWithin5s":  7957,
+                     "p50Ms":  27.79,
+                     "p95Ms":  91.29,
+                     "p99Ms":  131.31,
+                     "lastAckAt":  5.02,
+                     "lost":  0,
+                     "duplicates":  0,
+                     "errors":  0,
+                     "dispatchLagMsMax":  7.185,
+                     "drainSeconds":  43.87,
+                     "dbCpuMeanActivePct":  91.6,
+                     "dbCpuMaxPct":  "480",
+                     "dbCpuSecondsBurst":  21.02,
+                     "dbCoresBurst":  4.19,
+                     "burstSeconds":  5.02,
+                     "groupCommitAvgBatch":  2.17,
+                     "pass":  true
+                 }
+             ],
+    "passedRuns":  3,
+    "totalRuns":  3,
+    "started":  {
+                    "median":  8000,
+                    "min":  8000,
+                    "max":  8000
+                },
+    "acknowledged":  {
+                         "median":  8000,
+                         "min":  8000,
+                         "max":  8000
+                     },
+    "ackWithin5s":  {
+                        "median":  7957,
+                        "min":  7952,
+                        "max":  7978
+                    },
+    "p50Ms":  {
+                  "median":  27.79,
+                  "min":  24.71,
+                  "max":  28.07
+              },
+    "p95Ms":  {
+                  "median":  91.29,
+                  "min":  64.94,
+                  "max":  258.93
+              },
+    "p99Ms":  {
+                  "median":  131.31,
+                  "min":  115.07,
+                  "max":  302.54
+              },
+    "lastAckAt":  {
+                      "median":  5.02,
+                      "min":  5.01,
+                      "max":  5.02
+                  },
+    "dbCpuSecondsBurst":  {
+                              "median":  20.4,
+                              "min":  20.27,
+                              "max":  21.02
+                          },
+    "dbCoresBurst":  {
+                         "median":  4.07,
+                         "min":  4.04,
+                         "max":  4.19
+                     },
+    "dbCpuMeanActivePct":  {
+                               "median":  91.5,
+                               "min":  88.8,
+                               "max":  91.6
+                           },
+    "drainSeconds":  {
+                         "median":  44.56,
+                         "min":  43.87,
+                         "max":  44.94
+                     },
+    "lost":  0,
+    "duplicates":  0
+}

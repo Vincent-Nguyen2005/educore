@@ -1,0 +1,94 @@
+﻿{
+    "stamp":  "20261206-202955",
+    "runs":  3,
+    "loadGeneratorAffinityMask":  "0xF00",
+    "loadGeneratorPriority":  "BelowNormal",
+    "host":  {
+                 "logicalCpus":  12
+             },
+    "burst":  {
+                  "criteria":  "8000 ACK within 5 s, p95 \u003c 1000 ms, 0 lost, 0 duplicates",
+                  "runs":  [
+
+                           ],
+                  "ackWithin5s":  null,
+                  "p95Ms":  null,
+                  "passedRuns":  0
+              },
+    "noisyNeighbor":  {
+                          "runs":  [
+                                       {
+                                           "run":  1,
+                                           "aloneFile":  "qa01-dotnet-100-10-ebd95f355e1a.json",
+                                           "withBFile":  "qa01-dotnet-100-10-dbe06a70d10c.json",
+                                           "bFile":  "qa01-dotnet-2000-10-2a820de22542.json",
+                                           "aAloneP95Ms":  31.31,
+                                           "aWithBP95Ms":  101.34,
+                                           "ratio":  3.24,
+                                           "aAckWithin10s":  100,
+                                           "bAck":  2000,
+                                           "bP95Ms":  123.6,
+                                           "lost":  0,
+                                           "duplicates":  0
+                                       },
+                                       {
+                                           "run":  2,
+                                           "aloneFile":  "qa01-dotnet-100-10-e8fd2659f85c.json",
+                                           "withBFile":  "qa01-dotnet-100-10-a578ac9fa1bc.json",
+                                           "bFile":  "qa01-dotnet-2000-10-a14d82ef30a7.json",
+                                           "aAloneP95Ms":  16.63,
+                                           "aWithBP95Ms":  33.77,
+                                           "ratio":  2.03,
+                                           "aAckWithin10s":  100,
+                                           "bAck":  2000,
+                                           "bP95Ms":  30.79,
+                                           "lost":  0,
+                                           "duplicates":  0
+                                       },
+                                       {
+                                           "run":  3,
+                                           "aloneFile":  "qa01-dotnet-100-10-ade1e4850e0e.json",
+                                           "withBFile":  "qa01-dotnet-100-10-8bf8a4b3a050.json",
+                                           "bFile":  "qa01-dotnet-2000-10-1cdf4db43c4f.json",
+                                           "aAloneP95Ms":  14.9,
+                                           "aWithBP95Ms":  15.78,
+                                           "ratio":  1.06,
+                                           "aAckWithin10s":  100,
+                                           "bAck":  2000,
+                                           "bP95Ms":  12.55,
+                                           "lost":  0,
+                                           "duplicates":  0
+                                       }
+                                   ],
+                          "aAloneP95Ms":  {
+                                              "median":  16.63,
+                                              "min":  14.9,
+                                              "max":  31.31,
+                                              "values":  [
+                                                             14.9,
+                                                             16.63,
+                                                             31.31
+                                                         ]
+                                          },
+                          "aWithBP95Ms":  {
+                                              "median":  33.77,
+                                              "min":  15.78,
+                                              "max":  101.34,
+                                              "values":  [
+                                                             15.78,
+                                                             33.77,
+                                                             101.34
+                                                         ]
+                                          },
+                          "ratio":  {
+                                        "median":  2.03,
+                                        "min":  1.06,
+                                        "max":  3.24,
+                                        "values":  [
+                                                       1.06,
+                                                       2.03,
+                                                       3.24
+                                                   ]
+                                    }
+                      }
+}

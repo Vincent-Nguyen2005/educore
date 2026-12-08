@@ -36,7 +36,7 @@ internal static class SubmissionQueue
 }
 
 public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog catalog, IConfiguration config,
-    ILogger<OutboxPublisher> logger) : BackgroundService
+    PeakGate peak, ILogger<OutboxPublisher> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -48,8 +48,12 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
                 var options = new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true);
                 await using var channel = await connection.CreateChannelAsync(options, stoppingToken);
                 await SubmissionQueue.DeclareAsync(channel, stoppingToken);
+                var lastReport = DateTimeOffset.MinValue;
+                var publishedSinceReport = 0;
                 while (!stoppingToken.IsCancellationRequested)
                 {
+                    // Exam-close window: leave PostgreSQL to the submit path; rows stay durable in the outbox.
+                    if (peak.ShouldDefer) { await Task.Delay(250, stoppingToken); continue; }
                     var published = 0;
                     foreach (var slug in catalog.Slugs)
                     {
@@ -78,6 +82,27 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
                             }, stoppingToken);
                         }
                     }
+                    publishedSinceReport += published;
+                    if (DateTimeOffset.UtcNow - lastReport >= TimeSpan.FromSeconds(1))
+                    {
+                        // Queue depth of the outbox (durable, not yet published) and of RabbitMQ (published, not yet consumed).
+                        var pendingTotal = 0;
+                        foreach (var slug in catalog.Slugs)
+                        {
+                            using var scope = scopes.CreateScope();
+                            scope.ServiceProvider.GetRequiredService<TenantContext>().Set(catalog.Find(slug)!);
+                            pendingTotal += await scope.ServiceProvider.GetRequiredService<TenantDbSession>().RunAsync(
+                                db => db.SubmissionOutbox.CountAsync(x => x.PublishedAt == null, stoppingToken), stoppingToken);
+                        }
+                        var queueDepth = await channel.MessageCountAsync(SubmissionQueue.Main, stoppingToken);
+                        if (pendingTotal > 0 || queueDepth > 0 || publishedSinceReport > 0)
+                            logger.LogInformation("OUTBOX_METRICS {Metrics}", JsonSerializer.Serialize(new
+                            {
+                                at = DateTimeOffset.UtcNow, pending = pendingTotal, queueDepth, published = publishedSinceReport
+                            }));
+                        lastReport = DateTimeOffset.UtcNow;
+                        publishedSinceReport = 0;
+                    }
                     if (published == 0) await Task.Delay(500, stoppingToken);
                 }
             }
@@ -92,7 +117,7 @@ public sealed class OutboxPublisher(IServiceScopeFactory scopes, TenantCatalog c
 }
 
 public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog catalog, IConfiguration config,
-    IHostEnvironment environment, ILogger<SubmissionWorker> logger) : BackgroundService
+    IHostEnvironment environment, PeakGate peak, ILogger<SubmissionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -109,12 +134,29 @@ public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog 
                 {
                     try
                     {
+                        // Exam-close window: the message stays unacked (not lost) until the window ends.
+                        await peak.WaitAsync(stoppingToken);
                         var message = JsonSerializer.Deserialize<SubmissionEvent>(delivery.Body.Span);
-                        var definition = message is null ? null : catalog.Find(message.TenantId);
-                        if (definition is null || message!.ReceiptId == Guid.Empty)
+                        if (message is null || message.ReceiptId == Guid.Empty)
                         {
                             await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false);
                             return;
+                        }
+                        var definition = catalog.Find(message.TenantId);
+                        if (definition is null)
+                        {
+                            // A worker that just started may not have loaded tenants provisioned at runtime yet. Refresh
+                            // once; if the tenant is still unknown, requeue so x-delivery-limit decides on dead-lettering
+                            // instead of rejecting a valid receipt straight to the DLQ.
+                            await catalog.RefreshAsync(stoppingToken);
+                            definition = catalog.Find(message.TenantId);
+                            if (definition is null)
+                            {
+                                logger.LogWarning("Submission for unknown tenant {Tenant}; requeued", message.TenantId);
+                                await Task.Delay(1000, stoppingToken);
+                                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true);
+                                return;
+                            }
                         }
                         using var scope = scopes.CreateScope();
                         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(definition);
@@ -128,6 +170,16 @@ public sealed class SubmissionWorker(IServiceScopeFactory scopes, TenantCatalog 
                             {
                                 submission.Status = "Processed";
                                 receipt.Status = "Processed";
+                                // Auto-grade multiple-choice questions in the same transaction that marks the receipt processed.
+                                var examId = await db.ExamAttempts.Where(a => a.Id == submission.AttemptId).Select(a => a.ExamId).SingleAsync();
+                                var key = await db.Questions.AsNoTracking().Where(q => q.ExamId == examId && q.CorrectAnswer != null)
+                                    .Select(q => new { q.Id, q.CorrectAnswer, q.Points }).ToListAsync();
+                                if (key.Count > 0)
+                                {
+                                    var given = JsonSerializer.Deserialize<Dictionary<Guid, string>>(submission.AnswersJson) ?? [];
+                                    var (score, max) = EduCore.Domain.ExamGrader.Grade(given, key.Select(q => (q.Id, q.CorrectAnswer, q.Points)));
+                                    submission.Score = score; submission.MaxScore = max;
+                                }
                                 var plugins = await db.TenantPlugins.AsNoTracking()
                                     .Where(x => x.State == "Enabled" && db.PluginCatalog.Any(c =>
                                         c.Id == x.PluginId && c.Approved && c.EndpointKey == "notification" && c.ExtensionPoint == "submission.accepted"))

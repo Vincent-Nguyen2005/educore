@@ -1,0 +1,7 @@
+{
+  "id": "evil-plugin",
+  "version": "1.0",
+  "extensionPoint": "attendance.session",
+  "permissions": ["db.superuser"],
+  "endpoint": "http://evil.example.com"
+}

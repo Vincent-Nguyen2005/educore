@@ -1,0 +1,79 @@
+{
+  "run": "093f9b6217f0",
+  "tenant": "loadtest",
+  "count": 8000,
+  "seconds": 5,
+  "maxConcurrent": 8000,
+  "elapsedSeconds": 5.12,
+  "acknowledged": 8000,
+  "errors": 0,
+  "generated": 8000,
+  "timeouts": 0,
+  "droppedFromArrivalWindow": 0,
+  "lastAcknowledgedAtSeconds": 5.02,
+  "statusCodes": {
+    "202": 8000
+  },
+  "requestsStartedWithinSchedule": 8000,
+  "acknowledgedWithinSchedule": 7974,
+  "requestsStartedWithin60Seconds": 8000,
+  "acknowledgedWithin60Seconds": 8000,
+  "p50Ms": 19.37,
+  "p95Ms": 64.27,
+  "p99Ms": 97.84,
+  "throughputPerSecond": 1561.24,
+  "processed": 8000,
+  "persisted": 8000,
+  "duplicates": 0,
+  "drainSeconds": 48.6,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0,
+  "resolvedByKey": 0,
+  "lookupFailures": 0,
+  "persistedNotTraceableByKey": 0,
+  "acknowledgedReceiptIdsMatched": 8000,
+  "apiInstances": 2,
+  "requestsPerApiInstance": [
+    4000,
+    4000
+  ],
+  "baseUrls": 1,
+  "dispatchLagMsP99": 0.002,
+  "dispatchLagMsMax": 1.469,
+  "dispatchLagMsLast": 0,
+  "dispatchLagOver05Ms": 4,
+  "dispatchLagMaxAtSeconds": 0,
+  "dispatcher": {
+    "timerResolutionMs": 1,
+    "spinWindowMs": 3,
+    "timeCritical": true,
+    "endedAtSeconds": 4.9997,
+    "gc": {
+      "mode": "NoGCRegion",
+      "noGcRegionMb": 1024,
+      "noGcRegionHeldUntilLastSend": true,
+      "gen0": 1,
+      "gen1": 1,
+      "gen2": 1,
+      "pauseMs": 4.248
+    }
+  },
+  "latencyMeasuredFrom": "dispatch",
+  "burstSeconds": 5.02,
+  "burstCpu": {
+    "educore-net-db-1": {
+      "cpuSeconds": 20.69,
+      "meanCores": 4.12
+    }
+  },
+  "verdict": {
+    "criterion": "ADR-009: requestsStartedWithinSchedule = count, acknowledged = count, p95 \u003C 1000 ms, lostAcknowledged = 0, duplicates = 0",
+    "passed": true,
+    "secondary": {
+      "name": "acknowledgedWithinSchedule",
+      "value": 7974,
+      "of": 8000,
+      "passedOldCriterion": false
+    }
+  }
+}

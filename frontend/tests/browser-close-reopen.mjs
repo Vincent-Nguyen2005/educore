@@ -19,8 +19,9 @@ async function login(page) {
   await page.getByRole('textbox', { name: 'Trường' }).fill(fixture.tenant)
   await page.getByRole('textbox', { name: 'Email' }).fill(fixture.email)
   await page.getByRole('textbox', { name: 'Mật khẩu' }).fill(fixture.password)
-  await page.getByRole('button', { name: 'Đăng nhập' }).click()
-  await page.getByRole('heading', { name: 'Bài thi của tôi' }).waitFor()
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  // First login shows the exam list; after a restart the in-progress attempt is reopened directly.
+  await page.locator('[data-testid="my-exams"], textarea').first().waitFor()
 }
 
 try {
@@ -31,8 +32,7 @@ try {
   await page.reload()
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
   await login(page)
-  await page.getByRole('textbox', { name: 'Mã lượt thi' }).fill(fixture.attemptId)
-  await page.getByRole('button', { name: 'Mở bài thi' }).click()
+  await page.locator('[data-testid="my-exams"] tr', { hasText: 'Browser test' }).getByRole('button', { name: 'Làm bài' }).click()
   await page.locator('textarea').first().waitFor()
   await page.locator('textarea').first().fill('online answer')
   await context.setOffline(true)

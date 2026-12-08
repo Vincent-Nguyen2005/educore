@@ -1,32 +1,25 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import AcademicCatalog from './AcademicCatalog'
-import StudentExam from './StudentExam'
+import { ClassesPage, ExamsPage, GradebookPage, RiskPage, StudentHome } from './LearningPages'
 import LiveDashboard from './LiveDashboard'
+import { StudentAttendance } from './Attendance'
+import AdminHeader from './AdminHeader'
+import AuditLog from './AuditLog'
+import { GradingPanel, IsolationCheck, PluginPanel } from './AdminTools'
+import { apiJson, TOAST_EVENT, UNAUTHORIZED_EVENT } from './http'
 
 type Student = { id: string; studentNumber: string; fullName: string }
 type Course = { id: string; code: string; title: string }
 type Session = { token: string; tenant: string; role: string; tenantId: string; studentId: string | null }
 type SavedStudentSession = { session: Session; email: string; expiresAt: number }
-type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters'
-
-async function api<T>(session: Session, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Tenant-Slug': session.tenant,
-      Authorization: `Bearer ${session.token}`,
-      ...init.headers,
-    },
-  })
-  if (!response.ok) {
-    if (response.status === 401) throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
-    if (response.status === 403) throw new Error('Bạn không có quyền truy cập dữ liệu của trường này.')
-    if (response.status === 409) throw new Error('Mã đã tồn tại trong trường này.')
-    throw new Error(`Yêu cầu thất bại (HTTP ${response.status}).`)
-  }
-  return response.status === 204 ? undefined as T : response.json() as Promise<T>
+type Section = 'dashboard' | 'students' | 'courses' | 'lecturers' | 'semesters' | 'classes' | 'exams' | 'gradebook' | 'risk' | 'grading' | 'plugins' | 'audit'
+const sectionTitles: Record<Section, string> = {
+  dashboard: 'Tổng quan', students: 'Sinh viên', lecturers: 'Giảng viên', courses: 'Học phần', semesters: 'Học kỳ',
+  classes: 'Lớp học phần', exams: 'Bài thi', gradebook: 'Bảng điểm', risk: 'Cảnh báo',
+  grading: 'Công thức điểm', plugins: 'Plugin', audit: 'Nhật ký thao tác',
 }
+
+const api = apiJson
 
 function App() {
   useEffect(() => {
@@ -55,6 +48,25 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([])
+
+  const logout = useCallback((reason = '') => {
+    sessionStorage.removeItem('educore:student-session')
+    setSession(null); setStudents([]); setCourses([]); setSection('dashboard'); setNotice('')
+    setError(reason)
+  }, [])
+
+  useEffect(() => {
+    const onUnauthorized = (event: Event) => logout((event as CustomEvent<string>).detail)
+    const onToast = (event: Event) => {
+      const id = Date.now() + Math.random()
+      setToasts(list => [...list.slice(-3), { id, text: (event as CustomEvent<string>).detail }])
+      window.setTimeout(() => setToasts(list => list.filter(x => x.id !== id)), 4000)
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    window.addEventListener(TOAST_EVENT, onToast)
+    return () => { window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized); window.removeEventListener(TOAST_EVENT, onToast) }
+  }, [logout])
 
   useEffect(() => {
     if (session?.role !== 'Student') return
@@ -80,13 +92,25 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!session || session.role === 'Student') return
+    if (!session || session.role === 'Student' || session.role === 'Lecturer') return
     let cancelled = false
     setBusy(true)
     reload(session).catch((e: Error) => { if (!cancelled) setError(e.message) })
       .finally(() => { if (!cancelled) setBusy(false) })
     return () => { cancelled = true }
   }, [session, reload])
+
+  type LoginResult = { access_token: string; role: string; expires_in: number; tenantId: string; studentId: string | null; email?: string }
+  const completeLogin = useCallback((data: LoginResult, loginTenant: string, loginEmail: string) => {
+    if (!['TenantAdmin', 'Registrar', 'Lecturer', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
+    if (data.role === 'Student' && !data.studentId) throw new Error('Tài khoản sinh viên chưa được liên kết hồ sơ.')
+    const active = { token: data.access_token, tenant: loginTenant, role: data.role, tenantId: data.tenantId, studentId: data.studentId }
+    if (data.role === 'Student') sessionStorage.setItem('educore:student-session', JSON.stringify({ session: active, email: loginEmail, expiresAt: Date.now() + data.expires_in * 1000 }))
+    else sessionStorage.removeItem('educore:student-session')
+    setTenant(loginTenant); setEmail(loginEmail)
+    setSection(data.role === 'Lecturer' ? 'classes' : 'dashboard')
+    setSession(active)
+  }, [])
 
   async function login(event: FormEvent) {
     event.preventDefault()
@@ -98,17 +122,48 @@ function App() {
         body: JSON.stringify({ email, password }),
       })
       if (!response.ok) throw new Error(response.status === 401 ? 'Email hoặc mật khẩu không đúng.' : `Đăng nhập thất bại (HTTP ${response.status}).`)
-      const data: { access_token: string; role: string; expires_in: number; tenantId: string; studentId: string | null } = await response.json()
-      if (!['TenantAdmin', 'Registrar', 'Student'].includes(data.role)) throw new Error('Vai trò chưa được hỗ trợ.')
+      const data: LoginResult = await response.json()
       setPassword('')
-      if (data.role === 'Student' && !data.studentId) throw new Error('Tài khoản sinh viên chưa được liên kết hồ sơ.')
-      const active = { token: data.access_token, tenant, role: data.role, tenantId: data.tenantId, studentId: data.studentId }
-      if (data.role === 'Student') sessionStorage.setItem('educore:student-session', JSON.stringify({ session: active, email, expiresAt: Date.now() + data.expires_in * 1000 }))
-      else sessionStorage.removeItem('educore:student-session')
-      setSession(active)
+      completeLogin(data, tenant, email)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
+
+  // OIDC (implicit, id_token) against the school's own IdP. The tenant comes from the login form; the API checks that the
+  // token's issuer and client belong to that tenant, so an IdP-A token cannot sign in to school B.
+  async function ssoLogin() {
+    setBusy(true); setError('')
+    try {
+      const response = await fetch('/api/auth/sso/config', { headers: { 'X-Tenant-Slug': tenant } })
+      if (!response.ok) throw new Error(`Không lấy được cấu hình SSO (HTTP ${response.status}).`)
+      const config: { enabled: boolean; authorizeUrl?: string; clientId?: string } = await response.json()
+      if (!config.enabled || !config.authorizeUrl || !config.clientId) throw new Error('Trường này chưa cấu hình đăng nhập SSO.')
+      const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+      const state = random(), nonce = random()
+      sessionStorage.setItem('educore:sso', JSON.stringify({ tenant, state, nonce }))
+      const query = new URLSearchParams({ client_id: config.clientId, redirect_uri: `${location.origin}/`, response_type: 'id_token', state, nonce })
+      location.assign(`${config.authorizeUrl}?${query}`)
+    } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+
+  useEffect(() => {
+    if (!location.hash.includes('id_token=')) return
+    const params = new URLSearchParams(location.hash.slice(1))
+    history.replaceState(null, '', location.pathname)
+    const raw = sessionStorage.getItem('educore:sso')
+    sessionStorage.removeItem('educore:sso')
+    const pending: { tenant: string; state: string; nonce: string } | null = raw ? JSON.parse(raw) : null
+    if (!pending || params.get('state') !== pending.state) { setError('Phiên SSO không hợp lệ (state không khớp).'); return }
+    setBusy(true)
+    fetch('/api/auth/sso/callback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Tenant-Slug': pending.tenant },
+      body: JSON.stringify({ idToken: params.get('id_token'), nonce: pending.nonce }),
+    }).then(async response => {
+      if (!response.ok) throw new Error(response.status === 401 ? 'Tài khoản trường không được chấp nhận cho trường này.' : `Đăng nhập SSO thất bại (HTTP ${response.status}).`)
+      const data: LoginResult = await response.json()
+      completeLogin(data, pending.tenant, data.email ?? '')
+    }).catch((e: Error) => setError(e.message)).finally(() => setBusy(false))
+  }, [completeLogin])
 
   async function saveStudent(event: FormEvent) {
     event.preventDefault()
@@ -176,27 +231,40 @@ function App() {
         {error && <p className="message error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
       </form>
+      <div className="sso-divider"><span>hoặc</span></div>
+      <button type="button" className="secondary sso-button" disabled={busy || !tenant} onClick={ssoLogin}>Đăng nhập bằng tài khoản trường</button>
     </section>
   </main>
 
-  if (session.role === 'Student') return <StudentExam session={session} email={email} onLogout={() => { sessionStorage.removeItem('educore:student-session'); setSession(null) }} />
+  if (session.role === 'Student') return <StudentHome session={session} email={email} onLogout={() => logout()}
+    extraTabs={[{ key: 'attendance', label: 'Điểm danh', render: () => <StudentAttendance session={session} /> }]} />
+
+  const isAdmin = session.role === 'TenantAdmin'
+  const nav: Section[] = session.role === 'Lecturer' ? ['classes', 'exams', 'gradebook', 'risk']
+    : ['dashboard', 'students', 'lecturers', 'courses', 'semesters', 'classes', ...(isAdmin ? ['exams'] as Section[] : []), 'gradebook', 'risk', 'grading', ...(isAdmin ? ['plugins', 'audit'] as Section[] : [])]
 
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark">E</span><span>EduCore</span></div>
       <p className="tenant-label">{session.tenant.toUpperCase()}</p>
       <nav aria-label="Điều hướng chính">
-        {([['dashboard', 'Tổng quan'], ['students', 'Sinh viên'], ['lecturers', 'Giảng viên'], ['courses', 'Học phần'], ['semesters', 'Học kỳ']] as const).map(([key, label]) =>
-          <button key={key} className={section === key ? 'nav active' : 'nav'} onClick={() => { setSection(key); setError(''); setNotice('') }}>{label}</button>)}
+        {nav.map(key =>
+          <button key={key} className={section === key ? 'nav active' : 'nav'} onClick={() => { setSection(key); setError(''); setNotice('') }}>{sectionTitles[key]}</button>)}
       </nav>
-      <div className="sidebar-footer"><span>{email}<small>{session.role}</small></span><button onClick={() => { setSession(null); setStudents([]); setCourses([]) }}>Đăng xuất</button></div>
+      <div className="sidebar-footer"><span>{email}<small>{session.role}</small></span></div>
     </aside>
     <main className="content">
-      <header><div><p className="eyebrow">{session.tenant.toUpperCase()} / QUẢN LÝ HỌC VỤ</p><h1>{({ dashboard: 'Tổng quan', students: 'Sinh viên', lecturers: 'Giảng viên', courses: 'Học phần', semesters: 'Học kỳ' } as Record<Section, string>)[section]}</h1></div><button className="secondary" disabled={busy} onClick={() => reload(session).catch((e: Error) => setError(e.message))}>Làm mới</button></header>
+      <AdminHeader session={session} onLogout={() => logout()} />
+      <div className="toasts" aria-live="polite">{toasts.map(t => <div key={t.id} className="toast" role="status">{t.text}</div>)}</div>
+      <header><div><p className="eyebrow">{session.tenant.toUpperCase()} / QUẢN LÝ HỌC VỤ</p><h1>{sectionTitles[section]}</h1></div>{session.role !== 'Lecturer' && <button className="secondary" disabled={busy} onClick={() => reload(session).catch((e: Error) => setError(e.message))}>Làm mới</button>}</header>
       {busy && <p className="message" role="status">Đang xử lý…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
-      {section === 'dashboard' && (session.role === 'TenantAdmin' ? <LiveDashboard session={session} /> : <div className="stats"><article><p>Sinh viên</p><strong>{students.length}</strong><span>Trong danh sách hiện tại</span></article><article><p>Học phần</p><strong>{courses.length}</strong><span>Trong danh sách hiện tại</span></article></div>)}
+      {section === 'dashboard' && isAdmin && <IsolationCheck session={session} />}
+      {section === 'grading' && <GradingPanel session={session} />}
+      {section === 'plugins' && isAdmin && <PluginPanel session={session} />}
+      {section === 'audit' && isAdmin && <AuditLog session={session} />}
+      {section === 'dashboard' && (isAdmin ? <LiveDashboard session={session} /> : <div className="stats"><article><p>Sinh viên</p><strong>{students.length}</strong><span>Trong danh sách hiện tại</span></article><article><p>Học phần</p><strong>{courses.length}</strong><span>Trong danh sách hiện tại</span></article></div>)}
       {section === 'students' && <div className="stack">
         <section className="panel"><h2>{editingStudent ? 'Sửa sinh viên' : 'Thêm sinh viên'}</h2><form className="inline-form" onSubmit={saveStudent}>
           <label>Mã sinh viên<input required maxLength={64} value={studentNumber} onChange={e => setStudentNumber(e.target.value)} /></label>
@@ -214,6 +282,10 @@ function App() {
         <section className="panel"><h2>Danh sách học phần <span className="count">{courses.length}</span></h2><div className="table-wrap"><table><thead><tr><th>Mã</th><th>Tên học phần</th><th>Thao tác</th></tr></thead><tbody>{courses.map(course => <tr key={course.id}><td>{course.code}</td><td>{course.title}</td><td><button className="text-button" onClick={() => { setEditingCourse(course.id); setCourseCode(course.code); setCourseTitle(course.title) }}>Sửa</button><button className="text-button danger" disabled={busy} onClick={() => removeCourse(course.id)}>Xóa</button></td></tr>)}</tbody></table>{courses.length === 0 && <p className="empty">Chưa có học phần.</p>}</div></section>
       </div>}
       {(section === 'lecturers' || section === 'semesters') && <AcademicCatalog session={session} kind={section} />}
+      {section === 'classes' && <ClassesPage session={session} role={session.role} />}
+      {section === 'exams' && <ExamsPage session={session} />}
+      {section === 'gradebook' && <GradebookPage session={session} role={session.role} />}
+      {section === 'risk' && <RiskPage session={session} role={session.role} />}
     </main>
   </div>
 }

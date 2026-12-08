@@ -1,0 +1,7 @@
+{
+    "receiptId":  "ed5cbaac-b8f4-4d99-a8e4-1d41ef104f31",
+    "deliveredAfterRestart":  true,
+    "deliveryRetried":  true,
+    "coreProcessedDuringOutage":  true,
+    "pluginEventCopies":  1
+}

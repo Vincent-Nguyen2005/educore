@@ -20,7 +20,7 @@ try {
   await page.getByRole('textbox', { name: 'Trường' }).fill(fixture.tenant)
   await page.getByRole('textbox', { name: 'Email' }).fill(fixture.email)
   await page.getByRole('textbox', { name: 'Mật khẩu' }).fill(fixture.password)
-  await page.getByRole('button', { name: 'Đăng nhập' }).click()
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await page.getByRole('heading', { name: 'Bài thi của tôi' }).waitFor()
   await page.getByRole('textbox', { name: 'Mã lượt thi' }).fill(fixture.attemptId)
   await page.getByRole('button', { name: 'Mở bài thi' }).click()

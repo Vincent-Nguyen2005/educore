@@ -132,3 +132,76 @@ Lệnh đã chạy: `dotnet build EduCore.slnx --no-restore`, `dotnet test EduCo
 | Panel QA-01 trên trang admin | **Done (local)** | Polling số liệu tiến độ mỗi giây từ tệp kết quả chỉ đọc; TenantAdmin only, A/B 403, anonymous 401; headless Edge đã hiển thị run `27b9428742f2`. Xem `docs/admin-live-load-demo-2026-12-05.md`. |
 | QA-01 8.000/5s | **Fail** | Run `27b9428742f2`: 3.320 request bắt đầu/5s, 128 ACK/5s, 4.243 ACK cuối lượt, 3.757 lỗi, p95 25.034,63ms, 12 commit không có ACK phía client, 0 mất receipt đã ACK/0 trùng. Test runner exit 0 chỉ là hoàn tất đo; không phải scenario PASS. |
 | Slide và DOCX | **Done cho bản cập nhật nội dung** | `deliverables/EduCore_Slide_2026-12-05.pptx` và `deliverables/EduCore_Giai_phap_bai_toan_2026-12-05.docx` phản ánh mã dashboard và số liệu run mới. PowerPoint xuất PDF 19 slide, trang 18 có ảnh panel admin thật; trang 16–18 không tràn chữ. Word mở lại DOCX thành công, 5 trang/1.955 từ. |
+
+## Admin web, audit và tối ưu burst — 05/12/2026
+
+Branch `feat/admin-audit-and-burst`. Số liệu chi tiết: `docs/perf-log.md`.
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| A. `/api/me`, header tài khoản, đăng xuất, xử lý 401/hết hạn | **Done (local)** | `tests/integration-admin-audit-dotnet.ps1` 21 assertion PASS (anonymous 401, Student 403, A chỉ thấy A, token A + header B 403); browser test thấy header, badge tenant, đếm ngược token. |
+| A. `admin_audit_log` FORCE RLS + trang nhật ký | **Done (local)** | Migration 009, chỉ cho ghi thêm với `educore_app`; ghi audit cho login, CRUD sinh viên, công thức điểm (version cũ/mới, rollback), plugin; trang tự làm mới mỗi 5s; toast `Đã lưu • nhật ký #id`. RLS 28 assertion trên 18 bảng PASS. Browser test: dòng audit xuất hiện sau khoảng 5,5s. |
+| A. Công thức điểm / plugin / nút cách ly trên web | **Done (local)** | "Tính thử" A = 8,2 (browser test); B = 8,3 (integration grading); cài/bật/tắt/gỡ plugin qua UI; nút cách ly ra 403 → ĐẠT. |
+| B. Metric hot path | **Done** | `SUBMIT_METRICS`/`OUTBOX_METRICS` mỗi giây, docker stats, `pg_stat_statements`. |
+| QA-01 8.000/5s | **Fail / In Progress** | Baseline 1.316 ACK trong 5s, p95 1.022 ms → tốt nhất 7.410 ACK trong 5s, p95 470 ms; lượt lặp lại 6.582, p95 1.012 ms. 8.000/8.000 ACK, 0 mất/trùng/không ACK ở mọi lượt. Nút thắt còn lại: CPU PostgreSQL trên host 12 luồng dùng chung. |
+| QA-01 8.000/55s | **Pass (local)** | Run `1b8207c3ecb0`: p95 12,4 ms, 8.000 ACK trước 60s. |
+| C4 autosave write-behind Redis | **Done (local)** | `tests/integration-autosave-redis-dotnet.ps1` PASS, gồm cả cách ly key A/B. |
+| C5 ACK mơ hồ | **Done (local)** | `GET /api/receipts/by-key/{key}`, retry cùng key trong `StudentExam.tsx`, đối chiếu by-key trong load test (`persistedNotTraceableByKey` = 0). Chưa có browser test cho nhánh mất mạng giữa lúc submit. |
+| D. Noisy neighbor | **Fail / In Progress** | Quota tenant + trần chung; A p95 4,8× → 2,4× (FAIL) rồi 0,7× (ĐẠT) ở lượt lặp; chưa ổn định. |
+| PgBouncer | Not done | Đã cân nhắc; pool không phải nút thắt theo số đo. Tenant context dùng `set_config(..., true)` (tương đương SET LOCAL) nên vẫn tương thích. |
+
+## Đợt P0–P5 — 06/12/2026 (branch `feat/admin-audit-and-burst`)
+
+Chỉ ghi số đo thật; file bằng chứng nằm trong `results/`. Hạng mục chưa đạt ghi rõ **Chưa** / **Một phần**.
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| P0 dữ liệu demo sạch | **Đạt (local)** | `scripts/reset-demo-data.ps1` (idempotent): mỗi trường HK1 2026–2027, 3 học phần, 3 giảng viên, 2 lớp học phần, 30 sinh viên tên Việt, 1 bài thi mở 10 câu MCQ, 1 bài thi đã đóng 18/20 bài có điểm. Công thức v1: A 20/30/50 → 8,2; B: 10/40/50 cho 8,1 nên đổi sang **10/30/60 → 8,3** (P2 chuyển sang biểu thức tương đương). Dữ liệu tải ở tenant `loadtest`/`loadtest2`. Browser test so khớp thẻ dashboard với seed; ảnh `results/screenshots/01..08`. |
+| P1 lớp, ghi danh, tài liệu, bài thi, bài tập, đạo văn, bảng điểm, cảnh báo | **Đạt (local)** | Migration 012/013 FORCE RLS; `tests/integration-learning-dotnet.ps1` 73 assertion PASS (401/403, A không đọc/ghi B, file A không tải được từ B, 413, chấm tự động qua worker, plagiarism mock 5xx → retry → DLQ, nộp bài vẫn 201 khi mock tắt, CSV bảng điểm có version công thức). Browser `learning-flow.mjs`: tạo bài thi → SV làm → chấm 1/1 → bảng điểm. Ảnh 09–14. |
+| P2.1 công thức biểu thức an toàn | **Đạt (local)** | Parser tự viết (không eval), whitelist CC/GK/CK, + - * / ( ), so sánh, ?:, min/max/round; validate khi lưu (lưới mẫu 0–10, chia 0); version/rollback; "Tính thử" bản nháp. A `0.2*CC + 0.3*GK + 0.5*CK` = 8,2; B `CK < 3 ? 0 : 0.1*CC + 0.3*GK + 0.6*CK` = 8,3. 22 unit test. |
+| P2.2 plugin điểm danh QR nạp động | **Đạt (local)** | Manifest (id, semver, extension point, permissions, endpoint) đăng ký runtime bằng `scripts/register-plugin.ps1`, manifest xấu bị từ chối (exit ≠ 0); plugin là container riêng gọi qua HTTP timeout 3 s; QR 60 s ký HMAC theo tenant; check-in đổ vào tỷ lệ vắng của cảnh báo. Plugin treo (docker pause): mở phiên 504 sau 3.028 ms, nộp bài 202 trong 133 ms. B không thấy plugin chỉ cài cho A; QR của A bị B từ chối. |
+| P2.3 SSO OIDC giả lập | **Đạt (local)** | `mock-idp` RS256, issuer/client riêng từng trường; nút "Đăng nhập bằng tài khoản trường"; map theo email + membership; token IdP-A vào B → 401 (kể cả email tồn tại ở cả hai trường); nonce sai, chữ ký sửa, email lạ → 401. `tests/integration-p2-dotnet.ps1` 53 assertion PASS; browser `p2-flow.mjs`, ảnh 15–21. |
+| P3 autosave client | **Đạt (local)** | Sửa lỗi: interval đồng bộ 5 s bị tạo lại sau mỗi câu trả lời nên SV trả lời liên tục không bao giờ được đồng bộ. Browser `tests/run-browser-autosave-lag.ps1`: 30 câu/30 s, 0 lần thiếu bản lưu cục bộ, độ trễ server tối đa 4 s (`results/p3-autosave-lag-*.json`). |
+| P3 restart API/worker/Redis | **Đạt (local)** | `tests/reliability-restart.ps1`: 200 SV ảo × 1 câu/s, restart API@30s, worker@60s, Redis@90s. 0 autosave đã ACK bị mất; công việc chỉ nằm trên thiết bị tối đa 14,02 s (gồm 1,5 s tạm dừng để đo); 200/200 biên nhận ACK + lưu + xử lý, 0 mất, 0 trùng; API phục hồi 4,65 s; worker/Redis restart không gây lỗi phía client. `results/reliability-20261206-124628-9a7433bddb20.json`. |
+| Lỗi phát hiện khi làm P3 | **Đã sửa** | Tenant catalog refresh tạo connection string sai (Max Pool 5 < Min Pool 20) nên tenant mới provision sau khi API khởi động không bao giờ được nhận; lần chạy đầu thất bại vì lỗi này (`results/invalid-run-stale-tenant-catalog-*.json`). QA-02: sau P1, trang SV không tự mở lại lượt thi đang làm → đã sửa, `run-browser-close-reopen.ps1` PASS (1 submission/1 receipt). |
+| P4 chi phí theo tenant | **Đạt (local)** | `tests/cost-per-tenant.ps1`: 2 → 12 tenant (10 tenant × 200 SV, provision bằng CLI thật, dọn sạch sau đo), tải nền 20 SV/tenant. Chi phí biên/tenant nhỏ: RAM ≈ 2,4 MiB, DB ≈ 0,05 MiB, 0 kết nối cố định, 0 migration thêm; p95 giữ 10,6 ms. Database-per-tenant: 1,69 MiB/kết nối rảnh, 8,58 MiB/database rỗng, 3,37 s migrate/database. Phân tích và ngưỡng tách tenant lớn (đề xuất, chưa phê duyệt) tại `docs/cost-model.md`; `results/cost-per-tenant-20261206-195453.json`. |
+| P5 QA-01 8.000/5s lặp 3 lần | **Chưa đạt** | Tiêu chí giữ nguyên (8.000 ACK ≤ 5 s, p95 < 1 s, 0 mất/trùng). Generator giới hạn 4 CPU (BelowNormal): ACK ≤ 5 s trung vị 1.983 (988–2.271), chỉ khởi tạo được 3.651–4.984 request trong 5 s. Giới hạn 8 CPU: trung vị 2.944 (2.137–3.014), khởi tạo 4.668–5.014. Không giới hạn: trung vị **7.494** (6.779–7.957), p95 trung vị 289 ms (164–865 ms). 0/9 lượt đạt; mọi lượt 0 mất, 0 trùng. Khi bị giới hạn CPU, generator chạy chung host không tạo đủ tải, nên các lượt có giới hạn đo chủ yếu generator. Cần máy tải riêng để đo đúng. `results/p5-summary-20261206.json`. |
+| P5 noisy neighbour lặp 3 lần | **Một phần** | Generator 4 CPU: p95 của A khi có B / A riêng = trung vị **2,03×** (1,06–3,24×); A riêng p95 14,9–31,3 ms, A có B 15,8–101,3 ms; B 2.000/2.000 ACK; 0 mất/trùng. Chưa ổn định dưới 2× ở mọi lượt. Loạt trước đó có lượt 3 thiếu file kết quả, đã ghi vào `results/p5-run1-mask0xF00.log`. |
+| Kiểm chứng cuối 06/12 | **Đạt** | `dotnet build` 0 warning/0 error; `dotnet test` 22/22; `npm run build` PASS; `tests/run-integration-suite.ps1` 13/13 PASS (log `results/final-integration-suite-20261206.log`, từng test trong `results/final-suite-20261206/`); RLS 44 assertion / 27 bảng FORCE RLS; browser admin (thẻ khớp seed, 8,2 v1), learning, P2, close/reopen, autosave lag PASS; reset demo rồi đăng nhập TenantAdmin a và b thành công. Suite runner trước đó bỏ sót mọi test trừ worker-fault (lỗi vòng lặp PowerShell) — đã sửa trước lượt chạy được ghi nhận. |
+
+## Đợt ADR-009 — burst 8.000/5 s đạt trung thực (06/12/2026)
+
+Không tắt `synchronous_commit`, không bỏ request, không rút lịch gửi, giữ 8.000 bài và p95 < 1 s. Chi tiết và mọi lượt
+chưa đạt: `docs/perf-log.md` mục E, `adr/009-burst-metric.md`.
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Tiêu chí ĐẠT mới (ADR-009) | **Đạt** | Tiêu chí chính: started = 8.000, ACK = 8.000, p95 < 1 s, 0 mất, 0 trùng. "ACK trong 5 s" là chỉ số phụ, hiển thị ở panel load-demo, `run-load-dotnet.ps1`, `p5-repeat.ps1`, `burst-adr009.ps1`. Lý do: request cuối bắt đầu ở giây 4,999375 nên không thể ACK trước mốc 5 s. |
+| Tính lại lượt cũ | **Đạt** | `tests/recompute-burst-criteria.ps1`. Trước đợt này: 1 đạt / 28 chưa đạt (2 file thiếu trường). Toàn bộ sau đợt: 12 đạt / 47 chưa đạt; tiêu chí cũ 0 / 59. |
+| Bộ sinh tải vòng hở | **Đạt** | Phát đúng lịch, không giới hạn đồng thời phía client, độ trễ đo từ lúc phát; 8.000/8.000 phát trong lịch khi host đủ CPU (lệch lịch tối đa khoảng 24–27 ms). |
+| Tạm dừng publisher/worker giờ cao điểm | **Đạt (local)** | `PeakGate`: bật khi có ≥ 500 lượt mở trên đề đóng trong 180 s, tối đa 300 s. Receipt vẫn commit trước 202. Riêng tính năng này: 2/6 lượt đạt, **không ổn định**. |
+| Gom commit | **Đạt (local), giữ lại** | `SubmitBatcher`: cửa sổ 5 ms, tối đa 64 bài/transaction, kết quả riêng từng bài sau COMMIT, rollback thì chạy lại từng bài (idempotent). Riêng gom commit: 0/3. Lô tối đa 1: 0/3. Kết hợp với tạm dừng: CPU-giây DB trong burst −33 % (29,88 → 20,13), p95 2.085 → 58 ms. |
+| QA-01 8.000/5 s, 2 API + 2 worker, đã làm nóng, 3 lượt | **Đạt (local)** | `results/burst-adr009-final-20261206-231739.json`: 3/3; p95 trung vị 58 ms (42–105); ACK tổng 8.000 mỗi lượt; ACK ≤ 5 s trung vị 7.975 (7.965–7.978); 0 mất, 0 trùng. Tổ hợp này đạt 9/9 lượt qua ba loạt. |
+| Lượt xác nhận trên image cuối | **Đạt (local), chạy lại 08/12 23:24** | `results/burst-adr009-final-image-20261208-232459.json`: 3/3; p95 trung vị 96 ms (66–114); ACK 8.000 mỗi lượt; ACK ≤ 5 s trung vị 7.923 (7.823–7.947); DB 20,95 CPU-giây (20,86–22,34). Lần đo trước, ghi lại để đối chiếu: | Image có thêm bản sửa worker. Loạt chạy lúc 23:48 bị một ứng dụng khác trên host chiếm CPU (host 68 % khi stack rảnh): 0/3, file `results/invalid-host-contention-*`. Cần chạy lại khi host rảnh. |
+| Hồi quy RLS / integration / reliability | **Đạt** | RLS 44 assertion; integration 13/13 (2 lần); unit 22/22; reliability-restart PASS sau khi sửa race của worker (lần 1: 198/200 xử lý). |
+| Lỗi tìm thấy: worker reject message của tenant provision lúc runtime ngay sau khi restart | **Đã sửa** | Worker refresh catalog rồi requeue thay vì reject vào DLQ. |
+| Chưa làm | **Chưa** | Đo cấu hình 1 API với hai thay đổi; đo trên host riêng cho DB và bộ sinh tải; kiểm chứng ngưỡng 500 lượt / 180 s với lịch thi thật. |
+
+## Panel QA-01 với nhiều replica (09/12/2026)
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Lưu tiến độ/kết quả lượt đo ở chỗ dùng chung | **Đạt (local)** | Migration 015 `load_test_runs`: FORCE RLS, 4 policy, không có DELETE; bộ sinh tải ghi bằng `educore_app` + tenant context; API đọc qua `TenantDbSession`. Bỏ file `qa01-progress-*.json` và mount `results/`. |
+| Panel theo ADR-009 | **Đạt (local)** | Nhãn "Đạt (ADR-009)" / "Chưa đạt" lấy từ `verdict.passed`; lượt khác cỡ 8.000/5 s ghi kèm cỡ lượt; hiển thị chỉ số phụ ACK ≤ 5 s và số API instance. |
+| Đếm đúng `apiInstances` | **Đạt (local)** | Header `X-EduCore-Instance`: 2 replica cho 2 (2.685/2.685); 1 replica cho 1. |
+| Nguyên nhân gốc: nginx giữ IP cũ của API | **Đã sửa** | net-web proxy tới `net-publisher` (container đã nhận lại IP cũ của API); cả hai nginx giờ re-resolve DNS mỗi 5 s. |
+| Reset demo giữ lượt đo | **Đạt (local)** | Reset xoá 509 + 514 dòng demo; 3 lượt của tenant a vẫn còn. |
+| Test panel 8.000/5 s, 2 API | **Đạt (local)** | `tests/run-load-demo-panel.ps1`: lượt `04f29a9516a3` hiện đúng mã và nhãn sau 117 ms (giới hạn 5 s). |
+| Hiệu năng các lượt kiểm chứng này | **Không dùng làm số đo** | Host bị một ứng dụng khác chiếm CPU (42–48 % khi rảnh); 4 lượt 8.000/5 s đều chưa đạt (3.207–4.208 ACK). Panel báo đúng "Chưa đạt". |
+
+## Độ chính xác hẹn giờ bộ sinh tải (09/12/2026)
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Request cuối xuất phát đúng lịch | **Đạt (local)** | Timer 1 ms, spin 3 ms cuối, luồng phát TIME_CRITICAL, vùng không-GC trong lúc phát. 5/5 lượt 8.000/5 s: started 8.000, lag request cuối 0–0,001 ms, lag tối đa 1,26–1,75 ms (chỉ ở request đầu tiên); 5/5 ĐẠT ADR-009 (`results/burst-adr009-dispatch-precision-20261209-024747.json`). |
+| Số lượt bị ảnh hưởng trước đây | **Đã ghi** | 7 lượt chỉ trượt vì started < 8.000: 6 lượt của bộ sinh tải bản semaphore và `69e3ba9796f6` (7.999, lag 5,625 ms). `docs/perf-log.md` mục G. |

@@ -1,0 +1,273 @@
+﻿{
+    "stamp":  "20261206-195453",
+    "seconds":  60,
+    "activePerTenant":  20,
+    "studentsPerExtraTenant":  200,
+    "extraTenants":  10,
+    "phases":  [
+                   [
+                       "== phase A-2-tenants (2 tenants)",
+                       {
+                           "name":  "A-2-tenants",
+                           "tenants":  2,
+                           "load":  {
+                                        "run":  "002e71408c",
+                                        "tenants":  2,
+                                        "activePerTenant":  20,
+                                        "seconds":  60,
+                                        "requests":  639,
+                                        "failures":  0,
+                                        "requestsPerSecond":  9.8,
+                                        "p50Ms":  3.9,
+                                        "p95Ms":  10.6
+                                    },
+                           "postgres":  {
+                                            "connectionsTotal":  11,
+                                            "connectionsApp":  10,
+                                            "databaseMiB":  30.91,
+                                            "tenantsActive":  4,
+                                            "schemas":  1,
+                                            "databases":  2,
+                                            "sharedBuffers":  "128MB",
+                                            "maxConnections":  "300"
+                                        },
+                           "totals":  {
+                                          "idleMemMiB":  750.4,
+                                          "loadMemMiB":  787.2,
+                                          "loadCpuPct":  73.4
+                                      },
+                           "containers":  {
+                                              "net-notification-plugin":  {
+                                                                              "idleMemMiB":  39.7,
+                                                                              "idleCpuPct":  0.01,
+                                                                              "loadMemMiB":  40.2,
+                                                                              "loadCpuPct":  0.03,
+                                                                              "loadCpuPctMax":  0.44,
+                                                                              "samples":  34
+                                                                          },
+                                              "net-redis":  {
+                                                                "idleMemMiB":  7,
+                                                                "idleCpuPct":  1.37,
+                                                                "loadMemMiB":  8,
+                                                                "loadCpuPct":  1.68,
+                                                                "loadCpuPctMax":  9.57,
+                                                                "samples":  34
+                                                            },
+                                              "net-db":  {
+                                                             "idleMemMiB":  120.8,
+                                                             "idleCpuPct":  2.93,
+                                                             "loadMemMiB":  124.2,
+                                                             "loadCpuPct":  4.2,
+                                                             "loadCpuPctMax":  11.31,
+                                                             "samples":  34
+                                                         },
+                                              "net-api":  {
+                                                              "idleMemMiB":  132.5,
+                                                              "idleCpuPct":  2.15,
+                                                              "loadMemMiB":  147.5,
+                                                              "loadCpuPct":  8.3,
+                                                              "loadCpuPctMax":  66.48,
+                                                              "samples":  34
+                                                          },
+                                              "mock-idp":  {
+                                                               "idleMemMiB":  41,
+                                                               "idleCpuPct":  9.25,
+                                                               "loadMemMiB":  40.7,
+                                                               "loadCpuPct":  0.01,
+                                                               "loadCpuPctMax":  0.04,
+                                                               "samples":  34
+                                                           },
+                                              "net-web":  {
+                                                              "idleMemMiB":  10,
+                                                              "idleCpuPct":  0,
+                                                              "loadMemMiB":  10,
+                                                              "loadCpuPct":  0,
+                                                              "loadCpuPctMax":  0,
+                                                              "samples":  34
+                                                          },
+                                              "net-rabbit":  {
+                                                                 "idleMemMiB":  141.3,
+                                                                 "idleCpuPct":  126.44,
+                                                                 "loadMemMiB":  147.2,
+                                                                 "loadCpuPct":  48.41,
+                                                                 "loadCpuPctMax":  345.47,
+                                                                 "samples":  34
+                                                             },
+                                              "plagiarism-mock":  {
+                                                                      "idleMemMiB":  38.1,
+                                                                      "idleCpuPct":  0.01,
+                                                                      "loadMemMiB":  39.5,
+                                                                      "loadCpuPct":  3.49,
+                                                                      "loadCpuPctMax":  32.57,
+                                                                      "samples":  34
+                                                                  },
+                                              "net-publisher":  {
+                                                                    "idleMemMiB":  82.4,
+                                                                    "idleCpuPct":  5.27,
+                                                                    "loadMemMiB":  82.8,
+                                                                    "loadCpuPct":  5.15,
+                                                                    "loadCpuPctMax":  7.31,
+                                                                    "samples":  34
+                                                                },
+                                              "attendance-plugin":  {
+                                                                        "idleMemMiB":  37.4,
+                                                                        "idleCpuPct":  0.01,
+                                                                        "loadMemMiB":  37.6,
+                                                                        "loadCpuPct":  0.02,
+                                                                        "loadCpuPctMax":  0.06,
+                                                                        "samples":  34
+                                                                    },
+                                              "net-worker":  {
+                                                                 "idleMemMiB":  100.2,
+                                                                 "idleCpuPct":  0.82,
+                                                                 "loadMemMiB":  109.5,
+                                                                 "loadCpuPct":  2.07,
+                                                                 "loadCpuPctMax":  8.69,
+                                                                 "samples":  34
+                                                             }
+                                          }
+                       }
+                   ],
+                   [
+                       "== phase B-12-tenants (12 tenants)",
+                       {
+                           "name":  "B-12-tenants",
+                           "tenants":  12,
+                           "load":  {
+                                        "run":  "c89fd89804",
+                                        "tenants":  12,
+                                        "activePerTenant":  20,
+                                        "seconds":  60,
+                                        "requests":  3831,
+                                        "failures":  0,
+                                        "requestsPerSecond":  58.9,
+                                        "p50Ms":  3.9,
+                                        "p95Ms":  10.6
+                                    },
+                           "postgres":  {
+                                            "connectionsTotal":  18,
+                                            "connectionsApp":  17,
+                                            "databaseMiB":  31.38,
+                                            "tenantsActive":  14,
+                                            "schemas":  1,
+                                            "databases":  2,
+                                            "sharedBuffers":  "128MB",
+                                            "maxConnections":  "300"
+                                        },
+                           "totals":  {
+                                          "idleMemMiB":  795.3,
+                                          "loadMemMiB":  811.3,
+                                          "loadCpuPct":  112
+                                      },
+                           "containers":  {
+                                              "net-notification-plugin":  {
+                                                                              "idleMemMiB":  40,
+                                                                              "idleCpuPct":  0.03,
+                                                                              "loadMemMiB":  40.2,
+                                                                              "loadCpuPct":  0.01,
+                                                                              "loadCpuPctMax":  0.07,
+                                                                              "samples":  33
+                                                                          },
+                                              "net-redis":  {
+                                                                "idleMemMiB":  7.5,
+                                                                "idleCpuPct":  0.5,
+                                                                "loadMemMiB":  8.1,
+                                                                "loadCpuPct":  3.28,
+                                                                "loadCpuPctMax":  10.74,
+                                                                "samples":  33
+                                                            },
+                                              "net-db":  {
+                                                             "idleMemMiB":  122.2,
+                                                             "idleCpuPct":  7.25,
+                                                             "loadMemMiB":  137.3,
+                                                             "loadCpuPct":  15.85,
+                                                             "loadCpuPctMax":  72.16,
+                                                             "samples":  33
+                                                         },
+                                              "net-api":  {
+                                                              "idleMemMiB":  149.1,
+                                                              "idleCpuPct":  0.93,
+                                                              "loadMemMiB":  139.5,
+                                                              "loadCpuPct":  19.97,
+                                                              "loadCpuPctMax":  79.37,
+                                                              "samples":  33
+                                                          },
+                                              "mock-idp":  {
+                                                               "idleMemMiB":  44.1,
+                                                               "idleCpuPct":  3.76,
+                                                               "loadMemMiB":  40.8,
+                                                               "loadCpuPct":  4.18,
+                                                               "loadCpuPctMax":  27.44,
+                                                               "samples":  33
+                                                           },
+                                              "net-web":  {
+                                                              "idleMemMiB":  10,
+                                                              "idleCpuPct":  0,
+                                                              "loadMemMiB":  10,
+                                                              "loadCpuPct":  0,
+                                                              "loadCpuPctMax":  0,
+                                                              "samples":  33
+                                                          },
+                                              "net-rabbit":  {
+                                                                 "idleMemMiB":  141.9,
+                                                                 "idleCpuPct":  0.47,
+                                                                 "loadMemMiB":  148.5,
+                                                                 "loadCpuPct":  47.06,
+                                                                 "loadCpuPctMax":  373.93,
+                                                                 "samples":  33
+                                                             },
+                                              "plagiarism-mock":  {
+                                                                      "idleMemMiB":  40,
+                                                                      "idleCpuPct":  0.02,
+                                                                      "loadMemMiB":  40.2,
+                                                                      "loadCpuPct":  0.26,
+                                                                      "loadCpuPctMax":  3.07,
+                                                                      "samples":  33
+                                                                  },
+                                              "net-publisher":  {
+                                                                    "idleMemMiB":  84.1,
+                                                                    "idleCpuPct":  13.74,
+                                                                    "loadMemMiB":  84.8,
+                                                                    "loadCpuPct":  15.24,
+                                                                    "loadCpuPctMax":  28.14,
+                                                                    "samples":  33
+                                                                },
+                                              "attendance-plugin":  {
+                                                                        "idleMemMiB":  37.9,
+                                                                        "idleCpuPct":  0.03,
+                                                                        "loadMemMiB":  39.2,
+                                                                        "loadCpuPct":  1.09,
+                                                                        "loadCpuPctMax":  15.43,
+                                                                        "samples":  33
+                                                                    },
+                                              "net-worker":  {
+                                                                 "idleMemMiB":  118.5,
+                                                                 "idleCpuPct":  3.6,
+                                                                 "loadMemMiB":  122.7,
+                                                                 "loadCpuPct":  5.08,
+                                                                 "loadCpuPctMax":  8.97,
+                                                                 "samples":  33
+                                                             }
+                                          }
+                       }
+                   ]
+               ],
+    "provisioningSecondsForExtraTenants":  84.3,
+    "marginalPerTenant":  {
+                              "note":  "difference phase B - phase A divided by the number of extra tenants; noise of docker stats sampling applies",
+                              "loadMemMiB":  2.41,
+                              "idleMemMiB":  4.49,
+                              "loadCpuPct":  3.86,
+                              "databaseMiB":  0.047,
+                              "extraPostgresConnections":  7,
+                              "extraMigrationsToRun":  0
+                          },
+    "databasePerTenantProbe":  {
+                                   "idleConnectionsOpened":  50,
+                                   "connectionsSeen":  51,
+                                   "postgresMemPerIdleConnectionMiB":  1.69,
+                                   "emptySchemaDatabaseMiB":  8.58,
+                                   "migrationFiles":  14,
+                                   "fullMigrationSecondsPerDatabase":  3.37
+                               }
+}
