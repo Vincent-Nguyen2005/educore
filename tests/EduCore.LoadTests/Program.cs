@@ -46,18 +46,61 @@ var tokens = new TokenService(config);
 var safeToClean = true;
 var resultsFolder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "results"));
 Directory.CreateDirectory(resultsFolder);
-var progressPath = Path.Combine(resultsFolder, $"qa01-progress-{tenantSlug}.json");
 var startedAtUtc = DateTimeOffset.UtcNow;
 var startedCount = 0;
 var completedCount = 0;
 var acknowledgedCount = 0;
 var errorCount = 0;
 
+// Progress and the final verdict go to public.load_test_runs (FORCE RLS), shared by every API replica. Written as the
+// unprivileged educore_app role with app.tenant_id set to the run's tenant (resolved from tenant_registry above).
+var appDbPassword = Environment.GetEnvironmentVariable("EDUCORE_LOAD_APP_DB_PASSWORD")
+    ?? throw new InvalidOperationException("EDUCORE_LOAD_APP_DB_PASSWORD is required");
+var appDb = new NpgsqlConnectionStringBuilder
+{
+    Host = "127.0.0.1", Port = 5434, Database = "educore_net", Username = "educore_app", Password = appDbPassword, MaxPoolSize = 2
+}.ConnectionString;
+var progressGate = new SemaphoreSlim(1, 1);
 async Task WriteProgress(object snapshot)
 {
-    var temporary = progressPath + ".tmp";
-    await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(snapshot));
-    File.Move(temporary, progressPath, true);
+    var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(snapshot))!.AsObject();
+    var status = (string)node["status"]!;
+    bool? passedValue = node["passed"] is { } p ? (bool)p : null;
+    await progressGate.WaitAsync();
+    try
+    {
+        await using var connection = new NpgsqlConnection(appDb);
+        await connection.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        await using (var context = new NpgsqlCommand("SELECT set_config('app.tenant_id', @t, true)", connection, tx))
+        {
+            context.Parameters.AddWithValue("t", tenantText);
+            await context.ExecuteNonQueryAsync();
+        }
+        await using (var upsert = new NpgsqlCommand("""
+            INSERT INTO public.load_test_runs (tenant_id, run_id, status, count, seconds, passed, snapshot, started_at, updated_at)
+            VALUES (@t, @run, @status, @count, @seconds, @passed, @snapshot, @started, now())
+            ON CONFLICT (tenant_id, run_id) DO UPDATE SET status = EXCLUDED.status, passed = EXCLUDED.passed,
+              snapshot = EXCLUDED.snapshot, updated_at = now()
+            """, connection, tx))
+        {
+            upsert.Parameters.AddWithValue("t", tenantId);
+            upsert.Parameters.AddWithValue("run", run);
+            upsert.Parameters.AddWithValue("status", status);
+            upsert.Parameters.AddWithValue("count", count);
+            upsert.Parameters.AddWithValue("seconds", seconds);
+            upsert.Parameters.AddWithValue("passed", (object?)passedValue ?? DBNull.Value);
+            upsert.Parameters.AddWithValue("snapshot", NpgsqlTypes.NpgsqlDbType.Jsonb, node.ToJsonString());
+            upsert.Parameters.AddWithValue("started", startedAtUtc);
+            await upsert.ExecuteNonQueryAsync();
+        }
+        await tx.CommitAsync();
+    }
+    catch (Exception ex) when (status == "running" && ex is NpgsqlException or TimeoutException)
+    {
+        Console.Error.WriteLine($"progress write skipped: {ex.Message}"); // a missed tick must not abort the measurement
+    }
+    finally { progressGate.Release(); }
 }
 
 async Task Execute(string sql, params (string Name, object Value)[] values)
@@ -157,6 +200,7 @@ try
                 acknowledged = Volatile.Read(ref acknowledgedCount), errors = Volatile.Read(ref errorCount),
                 elapsedSeconds = Math.Round(watch.Elapsed.TotalSeconds, 2) });
     });
+    var instances = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
     async Task Send(int index)
     {
         var target = targets[index];
@@ -169,6 +213,7 @@ try
             request.Content = new StringContent($"{{\"idempotencyKey\":\"{keys[index]}\",\"answers\":{json}}}", Encoding.UTF8, "application/json");
             using var response = await ClientFor(index).SendAsync(request);
             codes[index] = (int)response.StatusCode;
+            if (response.Headers.TryGetValues("X-EduCore-Instance", out var instance)) instances.AddOrUpdate(instance.First(), 1, (_, n) => n + 1);
             if (codes[index] == 202)
             {
                 using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -288,7 +333,9 @@ try
         duplicates = persisted - distinctAttempts, drainSeconds = Math.Round(drainWatch.Elapsed.TotalSeconds, 2),
         lostAcknowledged = missingAcknowledgedIds, persistedWithoutClientAck, resolvedByKey, lookupFailures, persistedNotTraceableByKey,
         acknowledgedReceiptIdsMatched = clientAckReceipts.Count - missingAcknowledgedIds,
-        apiInstances = clients.Length,
+        // Distinct API processes that answered (X-EduCore-Instance), not the number of base URLs: behind a load
+        // balancer one URL can reach several replicas.
+        apiInstances = instances.Count, requestsPerApiInstance = instances.Values.OrderByDescending(x => x).ToArray(), baseUrls = clients.Length,
         dispatchLagMsP99 = Math.Round(sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).OrderBy(x => x).ElementAt(Math.Max(0, (int)Math.Ceiling(count * .99) - 1)), 3),
         dispatchLagMsMax = Math.Round(sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).Max(), 3),
         latencyMeasuredFrom = "dispatch",
@@ -315,7 +362,15 @@ try
         started = startedCount, completed = completedCount, acknowledged = ack, errors, elapsedSeconds = Math.Round(elapsed, 2),
         result.acknowledgedWithinSchedule, result.requestsStartedWithinSchedule, result.p95Ms,
         result.persisted, result.lostAcknowledged, result.persistedWithoutClientAck, result.resolvedByKey, result.persistedNotTraceableByKey, result.duplicates,
-        result.processed, result.drainSeconds, passed, passedOldCriterion = verdict.secondary.passedOldCriterion });
+        result.processed, result.drainSeconds, result.apiInstances, result.p50Ms, result.p99Ms, result.lastAcknowledgedAtSeconds,
+        passed, passedOldCriterion = verdict.secondary.passedOldCriterion, verdict = verdict.criterion });
+}
+catch
+{
+    // Record the failure so the panel does not stay on "running" forever.
+    try { await WriteProgress(new { run, tenant = tenantSlug, count, seconds, status = "failed", startedAtUtc, started = startedCount, completed = completedCount, acknowledged = acknowledgedCount, errors = errorCount, passed = false }); }
+    catch (Exception writeError) { Console.Error.WriteLine($"failed-status write failed: {writeError.Message}"); }
+    throw;
 }
 finally
 {

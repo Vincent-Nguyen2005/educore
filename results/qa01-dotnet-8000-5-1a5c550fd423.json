@@ -1,0 +1,63 @@
+{
+  "run": "1a5c550fd423",
+  "tenant": "a",
+  "count": 8000,
+  "seconds": 5,
+  "maxConcurrent": 8000,
+  "elapsedSeconds": 10.92,
+  "acknowledged": 3517,
+  "errors": 4483,
+  "generated": 8000,
+  "timeouts": 0,
+  "droppedFromArrivalWindow": 0,
+  "lastAcknowledgedAtSeconds": 10.72,
+  "statusCodes": {
+    "202": 3517,
+    "429": 3322,
+    "0": 1161
+  },
+  "requestsStartedWithinSchedule": 8000,
+  "acknowledgedWithinSchedule": 301,
+  "requestsStartedWithin60Seconds": 8000,
+  "acknowledgedWithin60Seconds": 3517,
+  "p50Ms": 5401.32,
+  "p95Ms": 7061.57,
+  "p99Ms": 7278.7,
+  "throughputPerSecond": 322.16,
+  "processed": 3517,
+  "persisted": 3517,
+  "duplicates": 0,
+  "drainSeconds": 188.04,
+  "lostAcknowledged": 0,
+  "persistedWithoutClientAck": 0,
+  "resolvedByKey": 0,
+  "lookupFailures": 0,
+  "persistedNotTraceableByKey": 0,
+  "acknowledgedReceiptIdsMatched": 3517,
+  "apiInstances": 2,
+  "requestsPerApiInstance": [
+    3420,
+    3419
+  ],
+  "baseUrls": 1,
+  "dispatchLagMsP99": 156.076,
+  "dispatchLagMsMax": 205.341,
+  "latencyMeasuredFrom": "dispatch",
+  "burstSeconds": 10.72,
+  "burstCpu": {
+    "educore-net-db-1": {
+      "cpuSeconds": 20.95,
+      "meanCores": 1.95
+    }
+  },
+  "verdict": {
+    "criterion": "ADR-009: requestsStartedWithinSchedule = count, acknowledged = count, p95 \u003C 1000 ms, lostAcknowledged = 0, duplicates = 0",
+    "passed": false,
+    "secondary": {
+      "name": "acknowledgedWithinSchedule",
+      "value": 301,
+      "of": 8000,
+      "passedOldCriterion": false
+    }
+  }
+}

@@ -37,23 +37,17 @@ public static class AdminDashboardEndpoints
             return Results.Ok(snapshot);
         }).RequireAuthorization(policy => policy.RequireRole("TenantAdmin"));
 
-        app.MapGet("/api/admin/load-demo", async (HttpContext http, TenantContext tenant, IConfiguration configuration, CancellationToken ct) =>
+        app.MapGet("/api/admin/load-demo", async (HttpContext http, TenantDbSession session, CancellationToken ct) =>
         {
+            // Latest run of this tenant from PostgreSQL (FORCE RLS), shared by every API replica. The load generator
+            // writes progress and the final ADR-009 verdict there; nothing is kept in one replica's memory or disk.
             http.Response.Headers.CacheControl = "no-store";
-            var folder = configuration["LoadDemo:ResultsPath"];
-            if (string.IsNullOrWhiteSpace(folder)) return Results.Ok(new { available = false });
-            var path = Path.Combine(folder, $"qa01-progress-{tenant.Slug}.json");
-            if (!File.Exists(path)) return Results.Ok(new { available = false });
-            try
-            {
-                if (new FileInfo(path).Length > 65536) return Results.Problem("Invalid demo result size", statusCode: 503);
-                await using var stream = File.OpenRead(path);
-                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-                if (document.RootElement.GetProperty("tenant").GetString() != tenant.Slug) return Results.Forbid();
-                return Results.Ok(document.RootElement.Clone());
-            }
-            catch (IOException) { return Results.Problem("Demo result unavailable", statusCode: 503); }
-            catch (JsonException) { return Results.Problem("Invalid demo result", statusCode: 503); }
+            var snapshot = await session.RunAsync(db => db.Database
+                .SqlQueryRaw<string>("SELECT snapshot::text AS \"Value\" FROM public.load_test_runs ORDER BY updated_at DESC LIMIT 1")
+                .FirstOrDefaultAsync(ct), ct);
+            if (snapshot is null) return Results.Ok(new { available = false });
+            using var document = JsonDocument.Parse(snapshot);
+            return Results.Ok(document.RootElement.Clone());
         }).RequireAuthorization(policy => policy.RequireRole("TenantAdmin"));
     }
 }

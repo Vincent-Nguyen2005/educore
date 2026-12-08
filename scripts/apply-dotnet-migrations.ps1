@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 Push-Location $root
 try {
@@ -18,7 +18,8 @@ try {
         @{ File = '011_submit_exam_lean.sql'; Check = "SELECT 1 FROM pg_proc WHERE proname = 'submit_exam' AND prosrc LIKE '%ON CONFLICT DO NOTHING%'" },
         @{ File = '012_class_sections.sql'; Check = "SELECT to_regclass('public.class_sections')" },
         @{ File = '013_learning.sql'; Check = "SELECT to_regclass('public.class_materials')" },
-        @{ File = '014_formula_expression_plugin_manifest.sql'; Check = "SELECT column_name FROM information_schema.columns WHERE table_name='grading_formulas' AND column_name='Expression'" }
+        @{ File = '014_formula_expression_plugin_manifest.sql'; Check = "SELECT column_name FROM information_schema.columns WHERE table_name='grading_formulas' AND column_name='Expression'" },
+        @{ File = '015_load_test_runs.sql'; Check = "SELECT to_regclass('public.load_test_runs')" }
     )
     foreach ($migration in $migrations) {
         $found = docker compose --env-file .env.dotnet -f compose.dotnet.yaml exec -T net-db psql -U postgres -d educore_net -Atc $migration.Check

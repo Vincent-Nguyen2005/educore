@@ -86,6 +86,14 @@ else if (!builder.Configuration.GetValue<bool>("DisablePublisher") && !string.Is
     builder.Services.AddHostedService<OutboxPublisher>();
 
 var app = builder.Build();
+// Opaque per-process id (random, not the host name) so a load generator behind a load balancer can count how many
+// API instances actually answered. Carries no tenant or infrastructure information.
+var instanceId = Guid.NewGuid().ToString("N")[..12];
+app.Use((http, next) =>
+{
+    http.Response.Headers["X-EduCore-Instance"] = instanceId;
+    return next(http);
+});
 // Outermost: measures in-flight submit requests and the final status code (including 429 and 500).
 app.Use(async (http, next) =>
 {

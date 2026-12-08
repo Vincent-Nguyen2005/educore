@@ -117,6 +117,7 @@ try
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.plugin_audit WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "plugin audit cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.admin_audit_log WHERE tenant_id = '22222222-2222-4222-8222-222222222222'") == 0, "admin audit log cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.admin_audit_log WHERE tenant_id <> current_tenant_id()") == 0, "admin audit log only exposes the current tenant");
+        Check(await Scalar(c, tx, "SELECT count(*) FROM public.load_test_runs WHERE tenant_id <> current_tenant_id()") == 0, "load test runs only expose the current tenant");
         foreach (var table in TenantTables.SnakeCase)
             Check(await Scalar(c, tx, $"SELECT count(*) FROM public.{table} WHERE tenant_id = '{tenantB}'") == 0, $"{table} cannot be read across tenants");
         Check(await Scalar(c, tx, "SELECT count(*) FROM public.students WHERE \"TenantId\" = '22222222-2222-4222-8222-222222222222'") == 0, "raw SELECT cannot see B");
@@ -158,6 +159,15 @@ try
     Check(await Rejected(tenantA, "DELETE FROM public.admin_audit_log"), "admin audit log is append-only (DELETE denied)");
     Check(await Rejected(tenantA, "UPDATE public.admin_audit_log SET action = 'x'"), "admin audit log is append-only (UPDATE denied)");
     Check(await Rejected(tenantA, $"INSERT INTO public.admin_audit_log (tenant_id, user_id, action, target) SELECT '{tenantB}', gen_random_uuid(), 'x', 'x'"), "cross-tenant admin audit INSERT rejected");
+    // load_test_runs (015): own-tenant insert/update works, cross-tenant insert/move rejected, DELETE denied.
+    var rlsRun = "rls-" + marker[..Math.Min(marker.Length, 20)];
+    Check(await InTenant(tenantA, async (c, tx) => await Scalar(c, tx,
+        $"INSERT INTO public.load_test_runs (tenant_id, run_id, status, count, seconds, snapshot, started_at) VALUES ('{tenantA}', '{rlsRun}', 'running', 1, 1, '{{}}', now()) RETURNING 1")) == 1,
+        "load test run inserted under A context");
+    Check(await Rejected(tenantA, $"INSERT INTO public.load_test_runs (tenant_id, run_id, status, count, seconds, snapshot, started_at) VALUES ('{tenantB}', '{rlsRun}', 'running', 1, 1, '{{}}', now())"), "cross-tenant load test run INSERT rejected");
+    Check(await Rejected(tenantA, $"INSERT INTO public.load_test_runs (tenant_id, run_id, status, count, seconds, snapshot, started_at) VALUES ('{tenantA}', '{rlsRun}', 'running', 1, 1, '{{}}', now()); UPDATE public.load_test_runs SET tenant_id = '{tenantB}' WHERE run_id = '{rlsRun}'"),
+        "load test run cannot be moved to another tenant");
+    Check(await Rejected(tenantA, "DELETE FROM public.load_test_runs"), "load test runs cannot be deleted by the application role");
     await InTenant("not-a-uuid", async (c, tx) =>
     {
         try { await Scalar(c, tx, "SELECT count(*) FROM public.students"); throw new Exception("Invalid context unexpectedly succeeded"); }
@@ -190,7 +200,7 @@ static class TenantTables
 {
     // Every tenant-scoped table. New tables (012+) use snake_case tenant_id.
     public static readonly string[] SnakeCase = ["admin_audit_log", "class_sections", "enrollments", "class_grades",
-        "class_materials", "assignments", "assignment_submissions", "attendance_sessions", "attendance_records", "risk_rules"];
+        "class_materials", "assignments", "assignment_submissions", "attendance_sessions", "attendance_records", "risk_rules", "load_test_runs"];
     public static readonly string[] All = ["app_users", "students", "courses", "lecturers", "semesters",
         "exams", "questions", "exam_attempts", "exam_submissions", "submission_receipts", "submission_outbox",
         "grading_formulas", "grading_audit", "grade_results", "tenant_plugins", "plugin_deliveries", "plugin_audit",

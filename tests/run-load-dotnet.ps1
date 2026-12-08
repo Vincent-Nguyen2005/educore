@@ -11,6 +11,8 @@ Get-Content -LiteralPath $envPath | ForEach-Object {
     if ($parts.Count -eq 2) { $values[$parts[0]] = $parts[1] }
 }
 $env:EDUCORE_LOAD_DB_PASSWORD = $values.POSTGRES_ADMIN_PASSWORD
+# Run progress/verdict is written to public.load_test_runs as the unprivileged app role (FORCE RLS).
+$env:EDUCORE_LOAD_APP_DB_PASSWORD = $values.APP_DB_PASSWORD
 $env:EDUCORE_LOAD_JWT_KEY = $values.JWT_KEY
 $env:EDUCORE_LOAD_BASE_URL = ($BaseUrl -split ',')[0]
 $env:EDUCORE_LOAD_BASE_URLS = $BaseUrl
@@ -50,10 +52,11 @@ try {
         # ADR-009 primary criterion, then the secondary "ACK inside the window" metric.
         $primary = $r.requestsStartedWithinSchedule -eq $Count -and $r.acknowledged -eq $Count -and $null -ne $r.p95Ms -and $r.p95Ms -lt 1000 -and $r.lostAcknowledged -eq 0 -and $r.duplicates -eq 0
         "CRITERION_PRIMARY  (ADR-009) started<=${Seconds}s $($r.requestsStartedWithinSchedule)/$Count, acknowledged $($r.acknowledged)/$Count, p95 $($r.p95Ms) ms, lost $($r.lostAcknowledged), dup $($r.duplicates) -> $(if ($primary) { 'PASS' } else { 'FAIL' })"
+        "API_INSTANCES $($r.apiInstances) (requests per instance: $($r.requestsPerApiInstance -join ', '); base URLs: $($r.baseUrls))"
         "CRITERION_SECONDARY ack<=${Seconds}s $($r.acknowledgedWithinSchedule)/$Count ($([math]::Round(100.0 * $r.acknowledgedWithinSchedule / $Count, 2)) %) -> $(if ($r.acknowledgedWithinSchedule -eq $Count) { 'all inside window' } else { 'not all inside window' })"
     }
 } finally {
-    Remove-Item Env:\EDUCORE_LOAD_DB_PASSWORD, Env:\EDUCORE_LOAD_JWT_KEY, Env:\EDUCORE_LOAD_BASE_URL, Env:\EDUCORE_LOAD_BASE_URLS -ErrorAction SilentlyContinue
+    Remove-Item Env:\EDUCORE_LOAD_DB_PASSWORD, Env:\EDUCORE_LOAD_APP_DB_PASSWORD, Env:\EDUCORE_LOAD_JWT_KEY, Env:\EDUCORE_LOAD_BASE_URL, Env:\EDUCORE_LOAD_BASE_URLS -ErrorAction SilentlyContinue
     if ($statsJob) { Stop-Job $statsJob; Remove-Job $statsJob -Force }
 }
 if (-not $NoMetrics) {

@@ -50,7 +50,6 @@ services:
       DemoSeed__AdminPassword: ${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD}
       DemoSeed__Formulas__a: "20,30,50"
       DemoSeed__Formulas__b: "10,30,60"
-      LoadDemo__ResultsPath: /demo-results
       Materials__Root: /data/materials
       Materials__MaxBytes: "10485760"
       Plugins__AttendanceKey: ${ATTENDANCE_PLUGIN_KEY:?set ATTENDANCE_PLUGIN_KEY}
@@ -64,7 +63,6 @@ services:
       Sso__Tenants__b__JwksUri: http://mock-idp:8080/b/jwks
       Sso__Tenants__b__AuthorizeUrl: http://127.0.0.1:5175/b/authorize
     volumes:
-      - ./results:/demo-results:ro
       - net_materials:/data/materials
     ports:
       - "8082:8080"

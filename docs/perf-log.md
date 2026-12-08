@@ -221,6 +221,11 @@ trong lúc đo. File được giữ lại với tiền tố `invalid-host-conten
 tính lại. Image xác nhận chỉ khác image của lượt "Cuối cùng" ở bản sửa worker (xem E4), không đụng đường submit. Cần
 chạy lại `tests/burst-adr009.ps1 -Label final-image -PeakDefer -GroupCommit` khi host rảnh.
 
+**Chạy lại 08/12/2026 23:24** (`results/burst-adr009-final-image-20261208-232459.json`, cùng cấu hình, image cuối):
+**3/3 ĐẠT**. p95 trung vị 96 ms (66–114); 8.000/8.000 bắt đầu và ACK mỗi lượt; ACK ≤ 5 s (phụ) trung vị 7.923
+(7.823–7.947); DB 20,95 CPU-giây trong burst (20,86–22,34); 0 mất, 0 trùng. Lượt `161637d2440d` của tenant a (mục F)
+cũng đạt: p95 270 ms.
+
 ### E4. Hồi quy sau thay đổi
 
 - RLS: 44 assertion PASS, chạy hai lần.
@@ -238,3 +243,47 @@ chạy lại `tests/burst-adr009.ps1 -Label final-image -PeakDefer -GroupCommit`
 
 Giới hạn: một máy 12 luồng chạy chung DB, RabbitMQ, 2 API, 2 worker, LB và bộ sinh tải. Ngưỡng 500 lượt và cửa sổ 180 s
 là cấu hình đề xuất, chưa kiểm chứng với lịch thi thật. Chưa đo cấu hình 1 API với hai thay đổi này.
+
+## F — Panel QA-01 khi chạy nhiều replica (08–09/12/2026)
+
+**Lỗi:** sau lượt `161637d2440d` (8.000/5 s, tenant a, 2 API sau nginx, `verdict.passed = true`), panel báo "Chưa có
+lượt chạy", và runner in `"apiInstances": 1`.
+
+**Nguyên nhân đã xác minh:**
+1. nginx của `net-web` resolve `net-api` một lần lúc khởi động. Các replica API được tạo lại sau đó, và IP cũ
+   (172.19.0.4) được cấp cho container `net-publisher`. Publisher cùng image API nhưng không mount `results/`. Mọi
+   request của giao diện, kể cả panel, đi tới publisher và nhận `{"available":false}`; gọi thẳng 2 replica qua LB
+   thì vẫn trả đúng lượt. LB `net-lb` cũng có cùng rủi ro.
+2. `apiInstances` đếm số base URL (một URL của LB), không đếm số replica thật sự trả lời.
+
+**Sửa:**
+- Tiến độ và kết quả lượt đo lưu trong `public.load_test_runs` (migration 015).
+  - FORCE RLS theo tenant, có đủ 4 policy; DELETE bị chặn.
+  - Bộ sinh tải ghi bằng `educore_app` với `app.tenant_id` của tenant chạy thử.
+  - API đọc lượt mới nhất qua `TenantDbSession`.
+  - Bỏ mount `results/` và `LoadDemo__ResultsPath`.
+- Panel:
+  - Nhãn chính là "Đạt (ADR-009)" hoặc "Chưa đạt", lấy từ `verdict.passed`.
+  - Lượt khác cỡ 8.000/5 s ghi kèm cỡ lượt, để không bị đọc thành "đạt mục tiêu".
+  - Chỉ số phụ "ACK trong cửa sổ 5 giây" hiển thị kèm, cùng số API instance đã trả lời.
+- Mỗi tiến trình API trả header `X-EduCore-Instance` (id ngẫu nhiên, không lộ hostname). `apiInstances` là số id khác
+  nhau thấy trong response, kèm `requestsPerApiInstance`.
+- Cả hai nginx (`frontend/nginx.conf`, `infrastructure/docker/lb/nginx.conf`) dùng
+  `resolver 127.0.0.11 valid=5s` + `server net-api:8080 resolve` (nginx 1.27.5).
+- `scripts/reset-demo-data.ps1` chạy bằng `educore_app`, không có quyền DELETE trên bảng mới, nên không thể xoá lượt đo.
+  Đã kiểm chứng: reset xoá 509 + 514 dòng demo, 3 lượt của tenant a vẫn còn.
+
+**Kiểm chứng** (`tests/run-load-demo-panel.ps1`):
+- Admin trường A mở panel qua net-web, lượt chạy qua LB; panel được theo dõi mỗi 100 ms suốt lượt chạy.
+- Lượt cuối `04f29a9516a3`, 8.000/5 s, 2 API:
+  - Panel hiện đúng mã lượt và nhãn "Chưa đạt" **117 ms** sau khi kết quả được ghi.
+  - `apiInstances = 2` (2.685 / 2.685 response có header).
+  - Chỉ số phụ trên panel = 893, khớp file kết quả.
+  - Lượt này được chạy khi net-web đã khởi động **trước** lúc các API được tạo lại, đúng tình huống gây lỗi ban đầu.
+- Nhánh "đạt": lượt 2.000/10 s `802bcd9022c2` hiện "Đạt (ADR-009) · lượt 2.000/10 s" sau 538 ms. Lượt này chỉ có 1 API
+  vì `compose up net-web` đã kéo `net-api` về 1 replica qua `depends_on`. Test fail đúng ở kiểm tra
+  `apiInstances ≥ 2`, nên đây cũng là bằng chứng phần đếm instance hoạt động.
+
+**Hiệu năng của các lượt kiểm chứng này không dùng làm số đo QA-01:** RobloxPlayerBeta chạy trên cùng host, tải CPU
+42–48 % khi stack rảnh. Các lượt 8.000/5 s (`1a5c550fd423`, `b4d3e2f41c57`, `6db78ce33bda`, `04f29a9516a3`) đều chưa
+đạt, 3.207–4.208 ACK. Panel hiển thị đúng "Chưa đạt" cho cả bốn lượt.

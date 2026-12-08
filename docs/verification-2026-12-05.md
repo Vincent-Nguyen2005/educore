@@ -84,3 +84,15 @@ chưa ổn định dưới 2×. Chưa có restore theo tenant. Ngưỡng tách t
 | RLS | `tests/run-rls-dotnet.ps1` | 44 assertion PASS (2 lần) | Đạt |
 | Integration | `tests/run-integration-suite.ps1` | 13/13 PASS (2 lần), group commit bật mặc định | Đạt |
 | Reliability-restart | `tests/reliability-restart.ps1` | Lần 1: 198/200 xử lý (race worker/catalog có từ trước) → sửa → lần 2: 200/200, 0 mất, 0 trùng | Đạt sau khi sửa |
+
+## Bổ sung 09/12/2026 — panel QA-01 dùng kho chung
+
+| Hạng mục | Lệnh | Kết quả | Trạng thái |
+|---|---|---|---|
+| Panel hiện lượt mới nhất khi chạy 2 API | `tests/run-load-demo-panel.ps1` | Lượt `04f29a9516a3`: đúng mã và nhãn "Chưa đạt" sau 117 ms; `apiInstances = 2`; chỉ số phụ 893 khớp | Đạt |
+| Nhánh nhãn đạt | `tests/run-load-demo-panel.ps1 -Count 2000 -Seconds 10` | "Đạt (ADR-009) · lượt 2.000/10 s" sau 538 ms; test fail đúng vì chỉ 1 API trả lời | Đạt (hiển thị) |
+| Reset demo giữ lượt đo | `scripts/reset-demo-data.ps1` | 3 lượt của tenant a còn nguyên sau reset | Đạt |
+| RLS | `tests/run-rls-dotnet.ps1` | 50 assertion PASS (thêm 6 cho `load_test_runs`) | Đạt |
+| Browser admin | `tests/run-admin-dashboard-browser.ps1` | PASS: thẻ khớp seed, cross-tenant 403, anonymous 401, 8,2 (v1), audit 5,4 s | Đạt |
+| Integration | `tests/run-integration-suite.ps1` | 13/13 PASS (`results/load-demo-store-integration-suite-20261209.log`) | Đạt |
+| Xác nhận ADR-009 trên image cuối (chạy lại) | `tests/burst-adr009.ps1 -Label final-image -PeakDefer -GroupCommit` | 3/3; p95 trung vị 96 ms (66–114); ACK 8.000 mỗi lượt; ACK ≤ 5 s 7.923 (7.823–7.947) | Đạt |

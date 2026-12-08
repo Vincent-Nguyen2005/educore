@@ -182,7 +182,19 @@ chưa đạt: `docs/perf-log.md` mục E, `adr/009-burst-metric.md`.
 | Tạm dừng publisher/worker giờ cao điểm | **Đạt (local)** | `PeakGate`: bật khi có ≥ 500 lượt mở trên đề đóng trong 180 s, tối đa 300 s. Receipt vẫn commit trước 202. Riêng tính năng này: 2/6 lượt đạt, **không ổn định**. |
 | Gom commit | **Đạt (local), giữ lại** | `SubmitBatcher`: cửa sổ 5 ms, tối đa 64 bài/transaction, kết quả riêng từng bài sau COMMIT, rollback thì chạy lại từng bài (idempotent). Riêng gom commit: 0/3. Lô tối đa 1: 0/3. Kết hợp với tạm dừng: CPU-giây DB trong burst −33 % (29,88 → 20,13), p95 2.085 → 58 ms. |
 | QA-01 8.000/5 s, 2 API + 2 worker, đã làm nóng, 3 lượt | **Đạt (local)** | `results/burst-adr009-final-20261206-231739.json`: 3/3; p95 trung vị 58 ms (42–105); ACK tổng 8.000 mỗi lượt; ACK ≤ 5 s trung vị 7.975 (7.965–7.978); 0 mất, 0 trùng. Tổ hợp này đạt 9/9 lượt qua ba loạt. |
-| Lượt xác nhận trên image cuối | **Chưa có số hợp lệ** | Image có thêm bản sửa worker. Loạt chạy lúc 23:48 bị một ứng dụng khác trên host chiếm CPU (host 68 % khi stack rảnh): 0/3, file `results/invalid-host-contention-*`. Cần chạy lại khi host rảnh. |
+| Lượt xác nhận trên image cuối | **Đạt (local), chạy lại 08/12 23:24** | `results/burst-adr009-final-image-20261208-232459.json`: 3/3; p95 trung vị 96 ms (66–114); ACK 8.000 mỗi lượt; ACK ≤ 5 s trung vị 7.923 (7.823–7.947); DB 20,95 CPU-giây (20,86–22,34). Lần đo trước, ghi lại để đối chiếu: | Image có thêm bản sửa worker. Loạt chạy lúc 23:48 bị một ứng dụng khác trên host chiếm CPU (host 68 % khi stack rảnh): 0/3, file `results/invalid-host-contention-*`. Cần chạy lại khi host rảnh. |
 | Hồi quy RLS / integration / reliability | **Đạt** | RLS 44 assertion; integration 13/13 (2 lần); unit 22/22; reliability-restart PASS sau khi sửa race của worker (lần 1: 198/200 xử lý). |
 | Lỗi tìm thấy: worker reject message của tenant provision lúc runtime ngay sau khi restart | **Đã sửa** | Worker refresh catalog rồi requeue thay vì reject vào DLQ. |
 | Chưa làm | **Chưa** | Đo cấu hình 1 API với hai thay đổi; đo trên host riêng cho DB và bộ sinh tải; kiểm chứng ngưỡng 500 lượt / 180 s với lịch thi thật. |
+
+## Panel QA-01 với nhiều replica (09/12/2026)
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Lưu tiến độ/kết quả lượt đo ở chỗ dùng chung | **Đạt (local)** | Migration 015 `load_test_runs`: FORCE RLS, 4 policy, không có DELETE; bộ sinh tải ghi bằng `educore_app` + tenant context; API đọc qua `TenantDbSession`. Bỏ file `qa01-progress-*.json` và mount `results/`. |
+| Panel theo ADR-009 | **Đạt (local)** | Nhãn "Đạt (ADR-009)" / "Chưa đạt" lấy từ `verdict.passed`; lượt khác cỡ 8.000/5 s ghi kèm cỡ lượt; hiển thị chỉ số phụ ACK ≤ 5 s và số API instance. |
+| Đếm đúng `apiInstances` | **Đạt (local)** | Header `X-EduCore-Instance`: 2 replica cho 2 (2.685/2.685); 1 replica cho 1. |
+| Nguyên nhân gốc: nginx giữ IP cũ của API | **Đã sửa** | net-web proxy tới `net-publisher` (container đã nhận lại IP cũ của API); cả hai nginx giờ re-resolve DNS mỗi 5 s. |
+| Reset demo giữ lượt đo | **Đạt (local)** | Reset xoá 509 + 514 dòng demo; 3 lượt của tenant a vẫn còn. |
+| Test panel 8.000/5 s, 2 API | **Đạt (local)** | `tests/run-load-demo-panel.ps1`: lượt `04f29a9516a3` hiện đúng mã và nhãn sau 117 ms (giới hạn 5 s). |
+| Hiệu năng các lượt kiểm chứng này | **Không dùng làm số đo** | Host bị một ứng dụng khác chiếm CPU (42–48 % khi rảnh); 4 lượt 8.000/5 s đều chưa đạt (3.207–4.208 ACK). Panel báo đúng "Chưa đạt". |
