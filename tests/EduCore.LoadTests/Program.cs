@@ -190,6 +190,11 @@ try
         catch { return null; }
     }
     var cpuBefore = cpuContainers.ToDictionary(c => c, CpuUsec);
+    // Timer resolution and GC mode are set before the clock starts: starting a no-GC region runs a collection first.
+    using var timerResolution = DispatchTiming.HighResolutionTimer();
+    var timeCritical = false;
+    var gcBefore = (G0: GC.CollectionCount(0), G1: GC.CollectionCount(1), G2: GC.CollectionCount(2), Pause: GC.GetTotalPauseDuration());
+    var quietGc = DispatchTiming.QuietGc();
     var watch = Stopwatch.StartNew();
     using var progressTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
     var progressTask = Task.Run(async () =>
@@ -229,20 +234,17 @@ try
         Interlocked.Increment(ref completedCount);
     }
     var tasks = new Task[count];
-    // Dedicated dispatcher thread: sleeps while the next due time is far, spins for the last ~20 ms (Windows timers
-    // have ~15 ms granularity), records the start, then hands the request to the thread pool without waiting for it.
+    // Dedicated dispatcher thread (DispatchTiming): 1 ms system timer, TIME_CRITICAL priority, no GC pause during the
+    // burst; it sleeps while the next due time is more than 3 ms away and spins for the last 3 ms. sentAt is read from
+    // the stopwatch at the real send, after the wait; the schedule (seconds * index / count) is unchanged.
     var dispatcher = new Thread(() =>
     {
+        timeCritical = DispatchTiming.MakeCurrentThreadTimeCritical();
         for (var index = 0; index < count; index++)
         {
             var due = (double)seconds * index / count;
             dueAt[index] = due;
-            while (true)
-            {
-                var remaining = due - watch.Elapsed.TotalSeconds;
-                if (remaining <= 0) break;
-                if (remaining > 0.020) Thread.Sleep(1); else Thread.SpinWait(20);
-            }
+            DispatchTiming.WaitUntil(watch, due, 0.003);
             sentAt[index] = watch.Elapsed.TotalSeconds;
             Interlocked.Increment(ref startedCount);
             var captured = index;
@@ -251,6 +253,15 @@ try
     }) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "load-dispatcher" };
     dispatcher.Start();
     dispatcher.Join();
+    var dispatchEndedAt = watch.Elapsed.TotalSeconds;
+    var noGcHeld = quietGc.Mode != "NoGCRegion" || System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion;
+    quietGc.Scope.Dispose();
+    var gcDuringDispatch = new
+    {
+        mode = quietGc.Mode, noGcRegionMb = quietGc.NoGcBytes / 1024 / 1024, noGcRegionHeldUntilLastSend = noGcHeld,
+        gen0 = GC.CollectionCount(0) - gcBefore.G0, gen1 = GC.CollectionCount(1) - gcBefore.G1, gen2 = GC.CollectionCount(2) - gcBefore.G2,
+        pauseMs = Math.Round((GC.GetTotalPauseDuration() - gcBefore.Pause).TotalMilliseconds, 3)
+    };
     await Task.WhenAll(tasks);
     var burstSeconds = watch.Elapsed.TotalSeconds;
     var cpuAfter = cpuContainers.ToDictionary(c => c, CpuUsec);
@@ -338,6 +349,10 @@ try
         apiInstances = instances.Count, requestsPerApiInstance = instances.Values.OrderByDescending(x => x).ToArray(), baseUrls = clients.Length,
         dispatchLagMsP99 = Math.Round(sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).OrderBy(x => x).ElementAt(Math.Max(0, (int)Math.Ceiling(count * .99) - 1)), 3),
         dispatchLagMsMax = Math.Round(sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).Max(), 3),
+        dispatchLagMsLast = Math.Round((sentAt[count - 1] - dueAt[count - 1]) * 1000, 3),
+        dispatchLagOver05Ms = sentAt.Zip(dueAt, (s, d) => (s - d) * 1000).Count(x => x > 0.5),
+        dispatchLagMaxAtSeconds = Math.Round(dueAt[Array.IndexOf(sentAt.Zip(dueAt, (s, d) => s - d).ToArray(), sentAt.Zip(dueAt, (s, d) => s - d).Max())], 3),
+        dispatcher = new { timerResolutionMs = OperatingSystem.IsWindows() ? 1 : (int?)null, spinWindowMs = 3, timeCritical, endedAtSeconds = Math.Round(dispatchEndedAt, 4), gc = gcDuringDispatch },
         latencyMeasuredFrom = "dispatch",
         burstSeconds = Math.Round(burstSeconds, 2), burstCpu
     };

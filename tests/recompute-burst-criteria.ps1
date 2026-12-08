@@ -12,6 +12,9 @@ $rows = foreach ($f in Get-ChildItem (Join-Path $root 'results') -Recurse -Filte
         started = $r.requestsStartedWithinSchedule; acknowledged = $r.acknowledged; ackWithin5s = $r.acknowledgedWithinSchedule
         p95Ms = $r.p95Ms; lost = $r.lostAcknowledged; duplicates = $r.duplicates; evaluable = $evaluable
         passNew = $evaluable -and $r.requestsStartedWithinSchedule -eq 8000 -and $r.acknowledged -eq 8000 -and $p95 -lt 1000 -and $r.lostAcknowledged -eq 0 -and $r.duplicates -eq 0
+        # Fails ADR-009 only because some request started after the window (dispatcher timing), everything else passes.
+        failOnlyStarted = $evaluable -and $r.requestsStartedWithinSchedule -lt 8000 -and $r.acknowledged -eq 8000 -and $p95 -lt 1000 -and $r.lostAcknowledged -eq 0 -and $r.duplicates -eq 0
+        dispatchLagMsMax = $r.dispatchLagMsMax
         passOld = $evaluable -and $r.acknowledgedWithinSchedule -eq 8000 -and $p95 -lt 1000 -and $r.lostAcknowledged -eq 0 -and $r.duplicates -eq 0
         failReasons = (@(
             if ($r.requestsStartedWithinSchedule -ne 8000) { "started=$($r.requestsStartedWithinSchedule)" }
@@ -28,8 +31,11 @@ $summary = [ordered]@{
     criterionOld = 'acknowledged within 5 s = 8000, p95 < 1000 ms, lost = 0, duplicates = 0'
     files = $rows.Count; evaluable = @($rows | Where-Object evaluable).Count
     passNew = @($rows | Where-Object passNew).Count; failNew = @($rows | Where-Object { $_.evaluable -and -not $_.passNew }).Count
+    failOnlyStarted = @($rows | Where-Object failOnlyStarted).Count
+    failOnlyStartedRuns = @($rows | Where-Object failOnlyStarted | ForEach-Object { "$($_.file) started=$($_.started) lagMax=$($_.dispatchLagMsMax)" })
     passOld = @($rows | Where-Object passOld).Count; failOld = @($rows | Where-Object { $_.evaluable -and -not $_.passOld }).Count
     runs = $rows
 }
-"SUMMARY files=$($summary.files) evaluable=$($summary.evaluable) new: pass=$($summary.passNew) fail=$($summary.failNew) | old: pass=$($summary.passOld) fail=$($summary.failOld)"
+"SUMMARY files=$($summary.files) evaluable=$($summary.evaluable) new: pass=$($summary.passNew) fail=$($summary.failNew) (fail only on started<8000: $($summary.failOnlyStarted)) | old: pass=$($summary.passOld) fail=$($summary.failOld)"
+$summary.failOnlyStartedRuns | ForEach-Object { "  ONLY_STARTED $_" }
 if ($OutFile) { $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $OutFile -Encoding UTF8; "Wrote $OutFile" }

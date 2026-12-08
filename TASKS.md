@@ -198,3 +198,10 @@ chưa đạt: `docs/perf-log.md` mục E, `adr/009-burst-metric.md`.
 | Reset demo giữ lượt đo | **Đạt (local)** | Reset xoá 509 + 514 dòng demo; 3 lượt của tenant a vẫn còn. |
 | Test panel 8.000/5 s, 2 API | **Đạt (local)** | `tests/run-load-demo-panel.ps1`: lượt `04f29a9516a3` hiện đúng mã và nhãn sau 117 ms (giới hạn 5 s). |
 | Hiệu năng các lượt kiểm chứng này | **Không dùng làm số đo** | Host bị một ứng dụng khác chiếm CPU (42–48 % khi rảnh); 4 lượt 8.000/5 s đều chưa đạt (3.207–4.208 ACK). Panel báo đúng "Chưa đạt". |
+
+## Độ chính xác hẹn giờ bộ sinh tải (09/12/2026)
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Request cuối xuất phát đúng lịch | **Đạt (local)** | Timer 1 ms, spin 3 ms cuối, luồng phát TIME_CRITICAL, vùng không-GC trong lúc phát. 5/5 lượt 8.000/5 s: started 8.000, lag request cuối 0–0,001 ms, lag tối đa 1,26–1,75 ms (chỉ ở request đầu tiên); 5/5 ĐẠT ADR-009 (`results/burst-adr009-dispatch-precision-20261209-024747.json`). |
+| Số lượt bị ảnh hưởng trước đây | **Đã ghi** | 7 lượt chỉ trượt vì started < 8.000: 6 lượt của bộ sinh tải bản semaphore và `69e3ba9796f6` (7.999, lag 5,625 ms). `docs/perf-log.md` mục G. |

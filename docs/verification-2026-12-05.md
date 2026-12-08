@@ -96,3 +96,4 @@ chưa ổn định dưới 2×. Chưa có restore theo tenant. Ngưỡng tách t
 | Browser admin | `tests/run-admin-dashboard-browser.ps1` | PASS: thẻ khớp seed, cross-tenant 403, anonymous 401, 8,2 (v1), audit 5,4 s | Đạt |
 | Integration | `tests/run-integration-suite.ps1` | 13/13 PASS (`results/load-demo-store-integration-suite-20261209.log`) | Đạt |
 | Xác nhận ADR-009 trên image cuối (chạy lại) | `tests/burst-adr009.ps1 -Label final-image -PeakDefer -GroupCommit` | 3/3; p95 trung vị 96 ms (66–114); ACK 8.000 mỗi lượt; ACK ≤ 5 s 7.923 (7.823–7.947) | Đạt |
+| Hẹn giờ bộ sinh tải | `tests/burst-adr009.ps1 -Runs 5 -Label dispatch-precision -PeakDefer -GroupCommit` | 5/5 ĐẠT; started 8.000 mỗi lượt; lag request cuối 0–0,001 ms; p95 trung vị 64 ms (48–256) | Đạt |

@@ -287,3 +287,56 @@ lượt chạy", và runner in `"apiInstances": 1`.
 **Hiệu năng của các lượt kiểm chứng này không dùng làm số đo QA-01:** RobloxPlayerBeta chạy trên cùng host, tải CPU
 42–48 % khi stack rảnh. Các lượt 8.000/5 s (`1a5c550fd423`, `b4d3e2f41c57`, `6db78ce33bda`, `04f29a9516a3`) đều chưa
 đạt, 3.207–4.208 ACK. Panel hiển thị đúng "Chưa đạt" cho cả bốn lượt.
+
+## G — Độ chính xác hẹn giờ của bộ sinh tải trên Windows (09/12/2026)
+
+**Vấn đề:** lượt `69e3ba9796f6` (8.000/5 s, 2 API) chưa đạt ADR-009 chỉ vì `requestsStartedWithinSchedule = 7.999`: đủ
+8.000 ACK, p95 209 ms, 0 mất, 0 trùng. Request cuối lên lịch ở 4,999375 s, nên chỉ còn 0,625 ms dư. Một lần khựng
+`dispatchLagMsMax = 5,625 ms` ở cuối burst đẩy nó qua mốc 5,000 s.
+
+**Số lượt bị ảnh hưởng** (`tests/recompute-burst-criteria.ps1`, cột `failOnlyStarted`: chưa đạt *chỉ* vì
+started < 8.000, mọi điều kiện khác đạt): **7 lượt** trên 70 lượt đủ trường, xem
+`results/burst-recompute-dispatch-before-20261209.json`.
+
+| Lượt | started | Bộ sinh tải | Ghi chú |
+|---|---|---|---|
+| `3f377cc4372c`, `ffc954bb6a97`, `62bad9e5fcb9`, `9bcdd9d4242a`, `8ecd96129f46`, `a2b693786c81` | 7.979–7.997 | bản cũ: `sentAt` ghi sau semaphore 2.000 | đã sửa ở mục E1 (vòng hở) |
+| `69e3ba9796f6` | 7.999 | vòng hở, trước bản sửa này | lag tối đa 5,625 ms ở cuối burst |
+
+Trong 41 lượt dùng bộ sinh tải vòng hở trước bản sửa, **cả 41** có lúc khựng quá 0,625 ms (trung vị lag tối đa 24 ms,
+lớn nhất 205 ms). Phần lớn rơi vào giữa burst và được bù lại, nên chỉ thấy khi rơi vào đuôi. 6 lượt vòng hở khác có
+started < 8.000 nhưng đã chưa đạt vì lý do khác (429, p95), nên không tính vào 7 lượt trên.
+
+**Sửa** (`tests/EduCore.LoadTests/DispatchTiming.cs`). Tiêu chí giữ nguyên, `sentAt` vẫn đọc từ stopwatch ở lúc gửi
+thật:
+- `timeBeginPeriod(1)`: timer hệ thống 1 ms thay vì khoảng 15,6 ms. Luồng phát ngủ khi còn hơn 3 ms, spin trong 3 ms
+  cuối (trước là spin 20 ms).
+- Luồng phát được nâng lên `THREAD_PRIORITY_TIME_CRITICAL` (`SetThreadPriority`), nên các luồng thường (HTTP của chính
+  bộ sinh tải, VM Docker) không giành được CPU của nó.
+- GC: mở vùng không-GC (`GC.TryStartNoGCRegion`, 1 GB) **trước** khi đồng hồ chạy, nếu không được thì dùng
+  `SustainedLowLatency`. Một lần GC dừng mọi luồng managed, kể cả luồng phát.
+- Thêm chẩn đoán vào file kết quả:
+  - `dispatchLagMsLast`, `dispatchLagOver05Ms`, `dispatchLagMaxAtSeconds`;
+  - `dispatcher.timeCritical`, `dispatcher.endedAtSeconds`;
+  - `dispatcher.gc`: chế độ, vùng không-GC có giữ tới request cuối không, số GC, thời gian dừng.
+
+**Kết quả** (`results/burst-adr009-dispatch-precision-20261209-024747.json`, 2 API + 2 worker, warm-up, 5 lượt liên
+tiếp, host rảnh 14 %):
+
+| Lượt | started | lag tối đa (ms) | lag p99 (ms) | lag request cuối (ms) | lag tối đa xảy ra ở | p95 ACK | ADR-009 |
+|---|---|---|---|---|---|---|---|
+| `2e8439dba7de` | 8.000 | 1,26 | 0,003 | 0 | 0 s | 64,27 ms | ĐẠT |
+| `a1b59c68ff2c` | 8.000 | 1,61 | 0,002 | 0 | 0 s | 73,49 ms | ĐẠT |
+| `0e19a41f61c7` | 8.000 | 1,32 | 0,008 | 0,001 | 0 s | 48,10 ms | ĐẠT |
+| `83153b507051` | 8.000 | 1,75 | 0,003 | 0 | 0,296 s | 255,67 ms | ĐẠT |
+| `093f9b6217f0` | 8.000 | 1,47 | 0,002 | 0 | 0 s | 51,15 ms | ĐẠT |
+
+- **5/5 ĐẠT**; luồng phát kết thúc ở giây 4,9996–4,9997.
+- Lag tối đa nằm ở request đầu tiên, lúc luồng phát vừa khởi động; còn cả 5 giây dư nên không ảnh hưởng tiêu chí.
+- Vùng không-GC giữ đến request cuối ở cả 5 lượt. Bộ đếm `gen0/1/2 = 1` và khoảng 4,5 ms dừng trong `dispatcher.gc` là
+  lần GC mà `TryStartNoGCRegion` tự chạy trước khi đồng hồ bắt đầu, không phải GC trong lúc phát.
+- Tính lại toàn bộ (`results/burst-recompute-dispatch-after-20261209.json`): 23 đạt / 52 chưa đạt trên 75 lượt. Số
+  lượt chỉ trượt vì started vẫn là 7, đều là lượt cũ; không lượt nào sau bản sửa thuộc nhóm này.
+
+Giới hạn: mới 5 lượt trên một host rảnh. Khi host bị chiếm CPU (mục F), độ trễ server vẫn có thể làm lượt chưa đạt;
+bản sửa chỉ loại bỏ sai số hẹn giờ của bộ sinh tải. `TIME_CRITICAL` chiếm trọn một core trong 5 s burst.
